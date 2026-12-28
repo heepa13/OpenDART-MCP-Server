@@ -1,21 +1,23 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { checkResponse, OpenDartNetworkError } from "./errors";
+import { OpenDartError, OpenDartNetworkError } from "./errors";
+import type { Row } from "./render";
 
 const BASE_URL = "https://opendart.fss.or.kr/api";
-const DEFAULT_TIMEOUT = 30000;
-const BINARY_TIMEOUT = 55000;
-const DEFAULT_RETRIES = 2;
-const BINARY_RETRIES = 3;
-const RETRY_DELAYS = [1000, 2000, 4000];
+
+/** 서버 함수는 60초에 끊긴다. 안내까지 마칠 수 있게 요청 하나가 쓸 시간을 정하고, 여러 번 조회해도 그 안에서 나눠 쓴다. */
+const TOTAL_MS = 50_000;
+const ATTEMPT_MS = 20_000;
+const MIN_ATTEMPT_MS = 5_000;
+const WAITS_MS = [1_000, 2_000];
 
 // The connection URL's ?opendart_key= must stay scoped to its own request.
 // A module-level variable outlives the request on a reused (Fluid compute)
 // instance, so one user's key would serve another user's tool calls, and
 // concurrent requests would overwrite each other's key.
-const requestContext = new AsyncLocalStorage<{ apiKey?: string }>();
+const requestContext = new AsyncLocalStorage<{ apiKey?: string; deadline: number }>();
 
 export function runWithRequestApiKey<T>(apiKey: string | null | undefined, fn: () => T): T {
-  return requestContext.run({ apiKey: apiKey || undefined }, fn);
+  return requestContext.run({ apiKey: apiKey || undefined, deadline: Date.now() + TOTAL_MS }, fn);
 }
 
 export function getRequestApiKey(): string | undefined {
@@ -33,90 +35,50 @@ export function resolveApiKey(toolParamKey?: string): string {
   return key;
 }
 
-interface FetchOptions {
-  timeout?: number;
-  retries?: number;
-  endpoint?: string;
+export interface DartResponse {
+  status: string;
+  message?: string;
+  list?: Row[];
+  /** 증권신고서와 새 임원 보수 서식은 list 대신 묶음으로 온다. */
+  group?: Row[];
+  [key: string]: unknown;
 }
 
-async function fetchWithRetry(
-  url: string,
-  options: FetchOptions = {}
-): Promise<Response> {
-  const { timeout = DEFAULT_TIMEOUT, retries = DEFAULT_RETRIES, endpoint = "unknown" } = options;
-  let lastError: Error | null = null;
-
-  for (let attempt = 0; attempt <= retries; attempt++) {
+async function fetchWithRetry(url: URL): Promise<Response> {
+  const deadline = requestContext.getStore()?.deadline ?? Date.now() + TOTAL_MS;
+  for (let attempt = 1; ; attempt++) {
+    const left = deadline - Date.now();
+    if (left < MIN_ATTEMPT_MS) throw new OpenDartNetworkError("timeout", attempt - 1);
+    let failure: "timeout" | "network" | "http" = "http";
+    let response: Response | undefined;
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(timeout) });
-      if (response.status === 429 || response.status >= 500) {
-        lastError = new OpenDartNetworkError("http", endpoint, attempt + 1, retries + 1, response.status);
-        if (attempt < retries) {
-          await new Promise((r) => setTimeout(r, RETRY_DELAYS[attempt]));
-          continue;
-        }
-      }
-      return response;
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        lastError = new OpenDartNetworkError("timeout", endpoint, attempt + 1, retries + 1);
-      } else if (err instanceof TypeError) {
-        lastError = new OpenDartNetworkError("network", endpoint, attempt + 1, retries + 1);
-      } else {
-        lastError = err instanceof Error ? err : new Error(String(err));
-      }
-      if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, RETRY_DELAYS[attempt]));
-      }
+      response = await fetch(url, { signal: AbortSignal.timeout(Math.min(ATTEMPT_MS, left)) });
+    } catch (e) {
+      failure = e instanceof DOMException ? "timeout" : "network";
     }
+    if (response?.ok) return response;
+
+    const retryable = !response || response.status === 429 || response.status >= 500;
+    const wait = WAITS_MS[attempt - 1];
+    if (!retryable || wait === undefined || Date.now() + wait + MIN_ATTEMPT_MS > deadline) {
+      throw new OpenDartNetworkError(failure, attempt, response?.status);
+    }
+    await new Promise((done) => setTimeout(done, wait));
   }
-  throw lastError || new Error("Request failed after retries");
 }
 
-export async function getJson(
-  endpoint: string,
-  params: Record<string, string>,
-  apiKey: string
-): Promise<Record<string, unknown>> {
+/** 자료가 있으면(000) 그대로, 없으면(013) 없다는 응답을 돌려주고, 나머지는 오류로 던진다. */
+export async function getJson(endpoint: string, params: Record<string, string | undefined>, apiKey: string): Promise<DartResponse> {
   const url = new URL(`${BASE_URL}/${endpoint}.json`);
   url.searchParams.set("crtfc_key", apiKey);
-  for (const [k, v] of Object.entries(params)) {
-    if (v) url.searchParams.set(k, v);
-  }
+  for (const [key, value] of Object.entries(params)) if (value) url.searchParams.set(key, value);
 
-  const response = await fetchWithRetry(url.toString(), {
-    timeout: DEFAULT_TIMEOUT,
-    retries: DEFAULT_RETRIES,
-    endpoint,
-  });
-  if (!response.ok) {
-    throw new OpenDartNetworkError("http", endpoint, 1, 1, response.status);
-  }
-
-  const data = await response.json() as { status: string; message: string; [key: string]: unknown };
-  checkResponse(data, endpoint);
+  const response = await fetchWithRetry(url);
+  const data = (await response.json().catch((e) => {
+    throw new OpenDartNetworkError(e instanceof DOMException ? "timeout" : "body", 1);
+  })) as DartResponse;
+  if (data.status !== "000" && data.status !== "013") throw new OpenDartError(data.status, data.message, endpoint);
   return data;
 }
 
-export async function getBinary(
-  endpoint: string,
-  params: Record<string, string>,
-  apiKey: string
-): Promise<ArrayBuffer> {
-  const url = new URL(`${BASE_URL}/${endpoint}.xml`);
-  url.searchParams.set("crtfc_key", apiKey);
-  for (const [k, v] of Object.entries(params)) {
-    if (v) url.searchParams.set(k, v);
-  }
-
-  const response = await fetchWithRetry(url.toString(), {
-    timeout: BINARY_TIMEOUT,
-    retries: BINARY_RETRIES,
-    endpoint,
-  });
-  if (!response.ok) {
-    throw new OpenDartNetworkError("http", endpoint, 1, 1, response.status);
-  }
-
-  return response.arrayBuffer();
-}
+export const isNoData = (data: DartResponse) => data.status === "013";

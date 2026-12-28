@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { getRequestApiKey } from "@/lib/opendart/client";
 import { registerCompanyTools } from "./company";
@@ -13,10 +13,13 @@ function registerConfigTools(server: McpServer) {
   // Each MCP request runs on a fresh server with no session state, so a key
   // given here cannot carry over to later tool calls. Storing it anywhere
   // shared would leak it to other users on the same instance.
-  server.tool(
+  server.registerTool(
     "set_api_key",
-    "Explains how to provide your OpenDART API key. The server keeps no session state, so keys cannot be stored by this tool — append ?opendart_key=YOUR_KEY to the MCP server URL, or pass api_key to each tool. / OpenDART API 키 전달 방법을 안내합니다. 서버는 세션 상태를 저장하지 않아 이 도구로 키를 저장할 수 없습니다. MCP 서버 URL 끝에 ?opendart_key=발급키 를 붙이거나 각 도구의 api_key 인자로 넘기세요.",
-    { api_key: z.string().describe("Your OpenDART API key (not stored) / OpenDART API 인증키(저장되지 않음)") },
+    {
+      title: "인증키 넣는 방법 (Set API Key)",
+      description: "Explains how to provide your OpenDART API key. The server keeps no session state, so keys cannot be stored by this tool. Append ?opendart_key=YOUR_KEY to the MCP server URL, or pass api_key to each tool. / OpenDART API 키 전달 방법을 안내합니다. 서버는 세션 상태를 저장하지 않아 이 도구로 키를 저장할 수 없습니다. MCP 서버 URL 끝에 ?opendart_key=발급키 를 붙이거나 각 도구의 api_key 인자로 넘기세요.",
+      inputSchema: z.object({ api_key: z.string().describe("Your OpenDART API key (not stored) / OpenDART API 인증키(저장되지 않음)") }),
+    },
     async () => {
       return {
         content: [
@@ -33,10 +36,13 @@ function registerConfigTools(server: McpServer) {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "get_api_key_status",
-    "Check whether an OpenDART API key is configured. / OpenDART API 키 설정 여부를 확인합니다.",
-    {},
+    {
+      title: "인증키 확인 (API Key Status)",
+      description: "Check whether an OpenDART API key is configured. / OpenDART API 키 설정 여부를 확인합니다.",
+      inputSchema: z.object({}),
+    },
     async () => {
       const hasRequestKey = !!getRequestApiKey();
       const hasEnv = !!process.env.OPENDART_API_KEY;

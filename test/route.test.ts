@@ -1,0 +1,61 @@
+/** 커넥터가 실제로 부르는 주소(/api/mcp)를 요청 그대로 시험한다. */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fakeDart, none } from "./helpers";
+
+const route = () => import("../app/api/mcp/route");
+const HEADERS = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+
+async function rpc(method: string, params: object, { key = "", headers = {} } = {}) {
+  const url = `https://example.com/api/mcp${key && `?opendart_key=${key}`}`;
+  const { POST } = await route();
+  const res = await POST(new Request(url, { method: "POST", headers: { ...HEADERS, ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }));
+  const text = await res.text();
+  const data = text.match(/^data: (.*)$/m)?.[1] ?? text;
+  return { status: res.status, body: JSON.parse(data) };
+}
+
+test("지금 쓰는 커넥터(2025년 규격)가 연결하고 도구 목록을 받는다", async () => {
+  const init = await rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "0" } });
+  assert.equal(init.status, 200);
+  assert.equal(init.body.result.protocolVersion, "2025-11-25");
+  assert.notEqual(init.body.result.capabilities.tools.listChanged, true, "바뀌지 않는 도구 목록을 구독하게 하지 않는다");
+  const { body } = await rpc("tools/list", {}, { headers: { "mcp-protocol-version": "2025-11-25" } });
+  const names = body.result.tools.map((t: { name: string }) => t.name);
+  assert.ok(names.includes("opendart_search_company") && names.includes("get_api_key_status"));
+  for (const t of body.result.tools) assert.equal(t.inputSchema.type, "object", t.name);
+});
+
+test("새 규격(2026-07-28)으로도 연결된다", async () => {
+  const headers = { "mcp-protocol-version": "2026-07-28", "mcp-method": "server/discover" };
+  const { status, body } = await rpc("server/discover", { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "0" }, "io.modelcontextprotocol/clientCapabilities": {} } }, { headers });
+  assert.equal(status, 200, JSON.stringify(body).slice(0, 300));
+  assert.ok(body.result, JSON.stringify(body).slice(0, 300));
+});
+
+test("동시에 들어온 요청의 인증키가 서로 섞이지 않는다", async () => {
+  const calls = fakeDart(() => none);
+  const args = (corp_code: string) => ({ name: "opendart_lawsuit", arguments: { corp_code, bgn_de: "20250101", end_de: "20251231" } });
+  await Promise.all(Array.from({ length: 20 }, (_, i) => rpc("tools/call", args(String(10000000 + i)), { key: `key-${10000000 + i}` })));
+  assert.equal(calls.length, 20);
+  for (const c of calls) assert.equal(c.key, `key-${c.query.corp_code}`);
+});
+
+test("입력이 틀리면 무엇을 고칠지 알려 준다", async () => {
+  const { body } = await rpc("tools/call", { name: "opendart_get_company_info", arguments: { corp_code: "126380" } });
+  assert.match(JSON.stringify(body), /고유번호는 여덟 자리/);
+});
+
+test("예전에 멈추던 HEAD 요청에 바로 답한다", async () => {
+  const { HEAD } = await route();
+  assert.equal(HEAD().status, 405);
+});
+
+test("구독 요청을 받아도 연결을 붙들고 있지 않는다", async () => {
+  const { POST } = await route();
+  const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "0" }, "io.modelcontextprotocol/clientCapabilities": {} };
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "subscriptions/listen", params: { notifications: { toolsListChanged: true }, _meta: meta } });
+  const res = await POST(new Request("https://example.com/api/mcp", { method: "POST", headers: { ...HEADERS, "mcp-protocol-version": "2026-07-28", "mcp-method": "subscriptions/listen" }, body }));
+  const ended = await Promise.race([res.text().then(() => true), new Promise((r) => setTimeout(() => r(false), 1500))]);
+  assert.equal(ended, true, "응답이 끝나지 않음");
+});

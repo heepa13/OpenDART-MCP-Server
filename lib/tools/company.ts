@@ -1,122 +1,59 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { getJson, resolveApiKey } from "@/lib/opendart/client";
-import { formatApiError } from "@/lib/opendart/errors";
-import { formatCompanyInfoMd, formatDisclosureListMd, formatPagination } from "@/lib/opendart/formatters";
-import { isNoData } from "@/lib/opendart/errors";
+import { getJson, isNoData } from "@/lib/opendart/client";
+import { MARKETS } from "@/lib/opendart/corp";
+import { cell, dashDate, fieldList, table, viewerUrl } from "@/lib/opendart/render";
+import { getApi } from "@/lib/opendart/spec";
+import { inputs, registerQuery } from "./shared";
+
+/** 비고 글자 가운데 자료를 쓸 때 알아야 하는 것. 나머지(유·코·넥·채·공)는 소관 기관 구분이다. */
+const REMARKS: Record<string, string> = { 정: "이후 정정신고 있음", 철: "철회됨", 연: "연결 포함" };
+const remarks = (rm: unknown) => [...String(rm ?? "")].flatMap((c) => REMARKS[c] ?? []).join(", ") || "-";
 
 export function registerCompanyTools(server: McpServer) {
-  server.registerTool(
-    "opendart_get_company_info",
-    {
-      title: "기업 개황 조회 (Company Info)",
-      description: `Get company overview information from OpenDART.
-Returns company name, CEO, address, industry code, establishment date, fiscal month, listing status, and more.
-Requires corp_code (8-digit unique company identifier). Use opendart_search_company to find corp_code by name.
+  registerQuery(server, "opendart_get_company_info", {
+    title: "기업개황 (Company Info)",
+    description: "회사의 대표자, 주소, 업종코드, 설립일, 결산월, 시장 구분, 사업자등록번호 등 기본 정보",
+    input: { corp_code: inputs.corpCode },
+  }, async (args, apiKey) => {
+    const data = await getJson("company", args, apiKey);
+    if (isNoData(data)) return `고유번호 ${args.corp_code} 회사가 없습니다. opendart_search_company 로 고유번호를 찾으세요.`;
+    const shown = { ...data, corp_cls: MARKETS[String(data.corp_cls)] ?? "기타(비상장 또는 상장폐지)", est_dt: dashDate(data.est_dt), acc_mt: data.acc_mt && `${data.acc_mt}월` };
+    return `## ${cell(data.corp_name)}\n\n${fieldList(shown, getApi("company").fields)}`;
+  });
 
-Args:
-  - corp_code: 8-digit company unique code (e.g., "00126380" for Samsung Electronics)
-  - api_key (optional): Override the server's OpenDART API key`,
-      inputSchema: {
-        corp_code: z.string().length(8).describe("8-digit company unique code (고유번호)"),
-        api_key: z.string().optional().describe("Optional: your own OpenDART API key"),
-      },
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
+  registerQuery(server, "opendart_search_disclosure", {
+    title: "공시검색 (Search Disclosures)",
+    description: "기간과 유형으로 공시를 찾아 접수번호를 확인한다. 외부감사 공시(F)는 제출인이 감사인이다. 회사를 정하지 않으면 한 번에 3개월까지만 조회할 수 있다",
+    input: {
+      corp_code: inputs.corpCode.optional(),
+      bgn_de: inputs.date.optional().describe("시작일(YYYYMMDD). 비우면 종료일 하루만 조회한다"),
+      end_de: inputs.date.optional().describe("종료일(YYYYMMDD). 비우면 오늘"),
+      last_reprt_at: z.enum(["Y", "N"]).optional().describe("Y=정정이 여러 번이면 마지막 보고서만, N=모두(기본값)"),
+      pblntf_ty: z.enum(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]).optional().describe("A=정기공시, B=주요사항보고, C=발행공시, D=지분공시, E=기타공시, F=외부감사관련, G=펀드공시, H=자산유동화, I=거래소공시, J=공정위공시"),
+      pblntf_detail_ty: z.string().optional().describe("상세 유형. 예: A001=사업보고서, A002=반기보고서, A003=분기보고서, B001=주요사항보고서, F001=감사보고서, F002=연결감사보고서"),
+      corp_cls: z.enum(["Y", "K", "N", "E"]).optional().describe("Y=유가증권, K=코스닥, N=코넥스, E=기타"),
+      sort: z.enum(["date", "crp", "rpt"]).optional().describe("정렬: date=접수일(기본값), crp=회사명, rpt=보고서명"),
+      sort_mth: z.enum(["asc", "desc"]).optional().describe("asc=오름차순, desc=내림차순(기본값)"),
+      page_no: z.number().int().min(1).default(1).describe("쪽 번호"),
+      page_count: z.number().int().min(1).max(100).default(20).describe("한 쪽 건수(최대 100)"),
     },
-    async ({ corp_code, api_key }) => {
-      try {
-        const key = resolveApiKey(api_key);
-        const data = await getJson("company", { corp_code }, key);
-
-        if (isNoData(data.status as string)) {
-          return { content: [{ type: "text" as const, text: `No company found for corp_code: ${corp_code}` }] };
-        }
-
-        const md = formatCompanyInfoMd(data);
-        return { content: [{ type: "text" as const, text: md }] };
-      } catch (err) {
-        return { content: [{ type: "text" as const, text: formatApiError(err) }], isError: true };
-      }
-    }
-  );
-
-  server.registerTool(
-    "opendart_search_disclosure",
-    {
-      title: "공시 검색 (Search Disclosures)",
-      description: `Search DART disclosures with various filters.
-Returns a list of disclosure reports with company name, report title, filing date, and receipt number.
-
-Args:
-  - corp_code (optional): 8-digit company code to filter by
-  - bgn_de (optional): Start date (YYYYMMDD)
-  - end_de (optional): End date (YYYYMMDD)
-  - last_reprt_at (optional): "Y" for final reports only, "N" for all
-  - pblntf_ty (optional): Disclosure type - A:정기공시, B:주요사항, C:발행공시, D:지분공시, E:기타공시, F:외부감사, G:펀드공시, H:자산유동화, I:거래소공시, J:공정위공시
-  - pblntf_detail_ty (optional): Detailed disclosure type code
-  - corp_cls (optional): Market type - Y:유가증권, K:코스닥, N:코넥스, E:기타
-  - sort (optional): Sort field - date, crp, rpt (default: date)
-  - sort_mth (optional): Sort order - asc or desc (default: desc)
-  - page_no (optional): Page number (default: 1)
-  - page_count (optional): Items per page (default: 20, max: 100)`,
-      inputSchema: {
-        corp_code: z.string().length(8).optional().describe("8-digit company code"),
-        bgn_de: z.string().regex(/^\d{8}$/).optional().describe("Start date YYYYMMDD"),
-        end_de: z.string().regex(/^\d{8}$/).optional().describe("End date YYYYMMDD"),
-        last_reprt_at: z.enum(["Y", "N"]).optional().describe("Final reports only"),
-        pblntf_ty: z.enum(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]).optional().describe("Disclosure type"),
-        pblntf_detail_ty: z.string().optional().describe("Detailed disclosure type code"),
-        corp_cls: z.enum(["Y", "K", "N", "E"]).optional().describe("Market type"),
-        sort: z.enum(["date", "crp", "rpt"]).optional().describe("Sort field"),
-        sort_mth: z.enum(["asc", "desc"]).optional().describe("Sort order"),
-        page_no: z.number().int().min(1).default(1).describe("Page number"),
-        page_count: z.number().int().min(1).max(100).default(20).describe("Items per page"),
-        api_key: z.string().optional().describe("Optional: your own OpenDART API key"),
-      },
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
-    },
-    async (params) => {
-      try {
-        const key = resolveApiKey(params.api_key);
-        const queryParams: Record<string, string> = {};
-        if (params.corp_code) queryParams.corp_code = params.corp_code;
-        if (params.bgn_de) queryParams.bgn_de = params.bgn_de;
-        if (params.end_de) queryParams.end_de = params.end_de;
-        if (params.last_reprt_at) queryParams.last_reprt_at = params.last_reprt_at;
-        if (params.pblntf_ty) queryParams.pblntf_ty = params.pblntf_ty;
-        if (params.pblntf_detail_ty) queryParams.pblntf_detail_ty = params.pblntf_detail_ty;
-        if (params.corp_cls) queryParams.corp_cls = params.corp_cls;
-        if (params.sort) queryParams.sort = params.sort;
-        if (params.sort_mth) queryParams.sort_mth = params.sort_mth;
-        queryParams.page_no = String(params.page_no);
-        queryParams.page_count = String(params.page_count);
-
-        const data = await getJson("list", queryParams, key);
-
-        if (isNoData(data.status as string)) {
-          return { content: [{ type: "text" as const, text: "No disclosures found for the given criteria. / 검색 결과가 없습니다." }] };
-        }
-
-        const items = (data.list || []) as Array<Record<string, unknown>>;
-        const totalCount = data.total_count as number;
-        const totalPage = data.total_page as number;
-        const md = formatDisclosureListMd(items, totalCount, params.page_no, totalPage);
-        const pagination = formatPagination(params.page_no, totalCount, totalPage);
-
-        return { content: [{ type: "text" as const, text: md + pagination }] };
-      } catch (err) {
-        return { content: [{ type: "text" as const, text: formatApiError(err) }], isError: true };
-      }
-    }
-  );
+  }, async ({ page_no, page_count, ...args }, apiKey) => {
+    const data = await getJson("list", { ...args, page_no: String(page_no), page_count: String(page_count) }, apiKey);
+    if (isNoData(data)) return "조건에 맞는 공시가 없습니다. 기간(bgn_de, end_de)과 유형을 확인하세요.";
+    const rows = (data.list ?? []).map((r) => [
+      dashDate(r.rcept_dt),
+      `${cell(r.corp_name)} (${MARKETS[String(r.corp_cls)] ?? "기타"})`,
+      cell(r.report_nm),
+      cell(r.flr_nm),
+      remarks(r.rm),
+      cell(r.rcept_no),
+    ]);
+    return [
+      `## 공시검색`,
+      `${data.total_count}건 가운데 ${page_no}/${data.total_page}쪽. 원문 주소는 ${viewerUrl("")} 뒤에 접수번호를 붙입니다.`,
+      "",
+      table(["접수일", "회사", "보고서명", "제출인", "비고", "접수번호"], rows),
+    ].join("\n");
+  });
 }

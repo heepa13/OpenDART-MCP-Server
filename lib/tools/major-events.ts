@@ -1,357 +1,95 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
-import { getJson, resolveApiKey } from "@/lib/opendart/client";
-import { formatApiError, isNoData } from "@/lib/opendart/errors";
-import { formatGenericTableMd } from "@/lib/opendart/formatters";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { getJson, isNoData } from "@/lib/opendart/client";
+import { fieldList, receiptDate, table, viewerUrl, type Row } from "@/lib/opendart/render";
+import { getApi } from "@/lib/opendart/spec";
+import { inputs, registerQuery } from "./shared";
 
-const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
+/** 제목 줄에 쓰는 항목 */
+const IN_HEADER = new Set(["rcept_no", "corp_cls", "corp_code", "corp_name"]);
 
-function registerEventTool(
-  server: McpServer,
-  name: string,
-  title: string,
-  description: string,
-  endpoint: string,
-  columns: Array<{ key: string; label: string }>
-) {
-  server.registerTool(
-    name,
-    {
-      title,
-      description,
-      inputSchema: {
-        corp_code: z.string().length(8).describe("8-digit company code"),
-        bgn_de: z.string().regex(/^\d{8}$/).describe("Start date (YYYYMMDD)"),
-        end_de: z.string().regex(/^\d{8}$/).describe("End date (YYYYMMDD)"),
-        api_key: z.string().optional().describe("Optional: your own API key"),
-      },
-      annotations,
-    },
-    async (params) => {
-      try {
-        const key = resolveApiKey(params.api_key);
-        const data = await getJson(endpoint, {
-          corp_code: params.corp_code,
-          bgn_de: params.bgn_de,
-          end_de: params.end_de,
-        }, key);
+/** 한 건이 수십 줄이라 최근 몇 건만 자세히 보여 준다. */
+const DETAILED = 10;
 
-        if (isNoData(data.status as string)) {
-          return { content: [{ type: "text" as const, text: `No ${title} data found. / 데이터 없음` }] };
-        }
+export const PERIOD = {
+  bgn_de: inputs.date.describe("조회 시작일(YYYYMMDD). 최초 접수일 기준이며 정정공시의 접수일이 아니다"),
+  end_de: inputs.date.describe("조회 종료일(YYYYMMDD). 최초 접수일 기준"),
+};
 
-        const items = data.list as Array<Record<string, unknown>>;
-        const md = formatGenericTableMd(items, title, columns);
-        return { content: [{ type: "text" as const, text: md }] };
-      } catch (err) {
-        return { content: [{ type: "text" as const, text: formatApiError(err) }], isError: true };
-      }
-    }
-  );
-}
+export const noFilingInPeriod = (name: string) =>
+  `이 기간에는 '${name}' 공시가 없습니다. 조회 기간은 최초 접수일 기준이라, 기간 안에 정정공시만 냈다면 나오지 않습니다. 그럴 때는 시작일(bgn_de)을 앞당겨 다시 조회하세요.`;
 
-const defaultColumns = [
-  { key: "rcept_no", label: "접수번호" },
-  { key: "rcept_dt", label: "접수일" },
+export const newestFirst = (rows: Row[]) => [...rows].sort((a, b) => String(b.rcept_no).localeCompare(String(a.rcept_no)));
+
+interface EventTool { name: string; api: string; en: string; items: string }
+
+/** 주요사항보고서. 주소와 항목 이름은 data/dart-spec.json 에서 가져온다. */
+const TOOLS: EventTool[] = [
+  // 자본
+  { name: "opendart_capital_increase", api: "piicDecsn", en: "Paid-in Capital Increase", items: "신주 수, 증자 전 발행주식총수, 자금조달 목적별 금액, 증자방식, 공매도 해당 여부" },
+  { name: "opendart_free_capital_increase", api: "fricDecsn", en: "Free Capital Increase", items: "신주 수, 1주당 배정 주식 수, 신주배정기준일, 상장 예정일" },
+  { name: "opendart_mixed_capital_increase", api: "pifricDecsn", en: "Paid and Free Capital Increase", items: "유상·무상 신주 수, 자금조달 목적별 금액, 증자방식, 신주배정기준일" },
+  { name: "opendart_capital_decrease", api: "crDecsn", en: "Capital Reduction", items: "감자 주식 수와 비율, 감자 전후 자본금과 주식 수, 기준일, 방법, 사유, 일정" },
+  // 합병과 분할
+  { name: "opendart_merger", api: "cmpMgDecsn", en: "Merger", items: "합병방법과 형태, 목적, 비율과 산출근거, 외부평가, 상대회사, 일정, 주식매수청구권" },
+  { name: "opendart_division", api: "cmpDvDecsn", en: "Company Division", items: "분할방법, 이전할 사업과 재산, 분할비율, 존속·설립회사, 일정" },
+  { name: "opendart_division_merger", api: "cmpDvmgDecsn", en: "Division-Merger", items: "분할합병방법, 이전할 사업과 재산, 상대회사, 비율과 산출근거, 외부평가, 일정" },
+  { name: "opendart_stock_exchange_transfer", api: "stkExtrDecsn", en: "Stock Exchange or Transfer", items: "교환·이전 형태와 대상법인, 비율과 산출근거, 목적, 외부평가, 일정, 주식매수청구권" },
+  // 양수도
+  { name: "opendart_business_acquisition", api: "bsnInhDecsn", en: "Business Acquisition", items: "양수 영업과 가액, 재무내용, 목적, 거래상대방, 외부평가, 일정" },
+  { name: "opendart_business_transfer", api: "bsnTrfDecsn", en: "Business Transfer", items: "양도 영업과 가액, 재무내용, 목적, 거래상대방, 외부평가, 일정" },
+  { name: "opendart_tangible_asset_acquisition", api: "tgastInhDecsn", en: "Tangible Asset Acquisition", items: "자산명, 양수금액과 자산총액 대비 비율, 목적, 거래상대방, 외부평가, 일정" },
+  { name: "opendart_tangible_asset_transfer", api: "tgastTrfDecsn", en: "Tangible Asset Transfer", items: "자산명, 양도금액과 자산총액 대비 비율, 목적, 거래상대방, 외부평가, 일정" },
+  { name: "opendart_other_stock_acquisition", api: "otcprStkInvscrInhDecsn", en: "Acquisition of Other Company Shares", items: "발행회사, 양수 주식 수와 금액, 양수 후 지분비율, 목적, 거래상대방, 외부평가" },
+  { name: "opendart_other_stock_transfer", api: "otcprStkInvscrTrfDecsn", en: "Transfer of Other Company Shares", items: "발행회사, 양도 주식 수와 금액, 양도 후 지분비율, 목적, 거래상대방, 외부평가" },
+  { name: "opendart_stock_bond_acquisition", api: "stkrtbdInhDecsn", en: "Acquisition of Equity-linked Bonds", items: "사채 종류와 발행회사, 양수금액, 목적, 거래상대방, 외부평가" },
+  { name: "opendart_stock_bond_transfer", api: "stkrtbdTrfDecsn", en: "Transfer of Equity-linked Bonds", items: "사채 종류와 발행회사, 양도금액, 목적, 거래상대방, 외부평가" },
+  { name: "opendart_asset_transfer_putback", api: "astInhtrfEtcPtbkOpt", en: "Other Asset Transfer, Put-back Option", items: "보고 사유, 자산양수·도 가액" },
+  // 자기주식
+  { name: "opendart_treasury_acquisition_decision", api: "tsstkAqDecsn", en: "Treasury Stock Acquisition", items: "취득 예정 주식 수와 금액, 기간, 목적, 방법, 취득 전 보유 현황" },
+  { name: "opendart_disposal_treasury_stock", api: "tsstkDpDecsn", en: "Treasury Stock Disposal", items: "처분 예정 주식 수와 금액, 가격, 기간, 목적, 방법, 처분 전 보유 현황" },
+  { name: "opendart_treasury_trust_contract", api: "tsstkAqTrctrCnsDecsn", en: "Treasury Stock Trust Contract", items: "계약금액, 계약기간, 목적, 체결기관, 계약 전 보유 현황" },
+  { name: "opendart_treasury_trust_termination", api: "tsstkAqTrctrCcDecsn", en: "Treasury Stock Trust Termination", items: "해지 전후 계약금액, 해지 전 계약기간, 해지 목적과 기관, 신탁재산 반환방법" },
+  // 사채
+  { name: "opendart_convertible_bond", api: "cvbdIsDecsn", en: "Convertible Bond", items: "발행총액, 표면·만기이자율, 만기일, 전환비율과 전환가액, 최저 조정가액, 전환청구기간, 자금조달 목적" },
+  { name: "opendart_bond_with_warrant", api: "bdwtIsDecsn", en: "Bond with Warrant", items: "발행총액, 표면·만기이자율, 만기일, 행사비율과 행사가액, 최저 조정가액, 권리행사기간, 자금조달 목적" },
+  { name: "opendart_exchangeable_bond", api: "exbdIsDecsn", en: "Exchangeable Bond", items: "발행총액, 표면·만기이자율, 만기일, 교환비율과 교환가액, 교환대상, 교환청구기간, 자금조달 목적" },
+  { name: "opendart_contingent_bond", api: "wdCocobdIsDecsn", en: "Write-down Contingent Capital Securities", items: "발행총액, 표면·만기이자율, 만기일, 채무재조정 범위, 자금조달 목적" },
+  // 해외 상장
+  { name: "opendart_overseas_listing_decision", api: "ovLstDecsn", en: "Overseas Listing Decision", items: "상장예정주식 수, 공모방법, 자금조달 목적, 상장거래소, 상장예정일자" },
+  { name: "opendart_overseas_delisting_decision", api: "ovDlstDecsn", en: "Overseas Delisting Decision", items: "상장폐지주식 수, 거래소, 폐지예정일자, 폐지사유" },
+  { name: "opendart_overseas_listing", api: "ovLst", en: "Overseas Listing", items: "상장주식 종류와 수, 거래소, 종목명, 상장일자" },
+  { name: "opendart_overseas_delisting", api: "ovDlst", en: "Overseas Delisting", items: "거래소, 상장폐지주식 수, 매매거래종료일, 폐지사유" },
+  // 부실과 분쟁
+  { name: "opendart_default_occurrence", api: "dfOcr", en: "Default on Notes", items: "부도내용, 부도금액, 부도발생은행, 최종부도일자, 부도사유와 경위" },
+  { name: "opendart_business_suspension", api: "bsnSp", en: "Business Suspension", items: "영업정지 분야, 정지금액과 매출액 대비 비율, 사유, 일자, 재개예정일자, 대책" },
+  { name: "opendart_rehabilitation", api: "ctrcvsBgrq", en: "Rehabilitation Filing", items: "신청인, 관할법원, 신청사유, 신청일자, 향후대책과 일정" },
+  { name: "opendart_dissolution", api: "dsRsOcr", en: "Dissolution", items: "해산사유, 해산사유발생일" },
+  { name: "opendart_creditor_management_start", api: "bnkMngtPcbg", en: "Creditor Bank Management Start", items: "결정일자, 관리기관, 관리기간, 관리사유" },
+  { name: "opendart_creditor_management_stop", api: "bnkMngtPcsp", en: "Creditor Bank Management Stop", items: "결정일자, 관리기관, 중단사유, 향후대책" },
+  { name: "opendart_lawsuit", api: "lwstLg", en: "Lawsuit", items: "사건의 명칭, 원고·신청인, 청구내용, 관할법원, 향후대책, 제기일자" },
 ];
 
 export function registerMajorEventTools(server: McpServer) {
-  // --- Capital ---
-  registerEventTool(server,
-    "opendart_capital_increase", "유상증자 결정 (Paid Capital Increase)",
-    "Get paid-in capital increase decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "piicDecsn",
-    [...defaultColumns,
-     { key: "nstk_ostk_cnt", label: "신주보통주수" }, { key: "nstk_estk_cnt", label: "신주우선주수" },
-     { key: "fv_ps", label: "액면가" }, { key: "bfic_tisstk_ostk", label: "증자전보통주총수" },
-     { key: "fdpp_fclt", label: "자금조달-시설" }, { key: "fdpp_bsninh", label: "자금조달-운영" }]
-  );
+  for (const { name, api, en, items } of TOOLS) {
+    const { name: koName, fields } = getApi(api);
+    const shown = fields.filter(([k]) => !IN_HEADER.has(k));
 
-  registerEventTool(server,
-    "opendart_free_capital_increase", "무상증자 결정 (Free Capital Increase)",
-    "Get free capital increase decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "fricDecsn",
-    [...defaultColumns,
-     { key: "nstk_ostk_cnt", label: "신주보통주수" }, { key: "nstk_estk_cnt", label: "신주우선주수" },
-     { key: "nstk_asstd", label: "재원" }]
-  );
+    registerQuery(server, name, {
+      title: `${koName} (${en})`,
+      description: `주요사항보고서 '${koName}'. 나오는 항목: ${items}`,
+      input: { corp_code: inputs.corpCode, ...PERIOD },
+    }, async (args, apiKey) => {
+      const data = await getJson(api, args, apiKey);
+      if (isNoData(data)) return noFilingInPeriod(koName);
 
-  registerEventTool(server,
-    "opendart_mixed_capital_increase", "유무상증자 결정 (Mixed Capital Increase)",
-    "Get mixed paid/free capital increase decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "pifricDecsn",
-    [...defaultColumns,
-     { key: "piic_nstk_ostk_cnt", label: "유상신주보통주" }, { key: "fric_nstk_ostk_cnt", label: "무상신주보통주" }]
-  );
-
-  registerEventTool(server,
-    "opendart_capital_decrease", "감자 결정 (Capital Decrease)",
-    "Get capital reduction decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "crDecsn",
-    [...defaultColumns,
-     { key: "crstk_ostk_cnt", label: "감소보통주수" }, { key: "crstk_estk_cnt", label: "감소우선주수" },
-     { key: "cr_re", label: "감자사유" }, { key: "cr_std_dt", label: "감자기준일" }]
-  );
-
-  // --- Merger & Division ---
-  registerEventTool(server,
-    "opendart_merger", "합병 결정 (Merger Decision)",
-    "Get merger decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "cmpMgDecsn",
-    [...defaultColumns,
-     { key: "mgnm", label: "합병상대방" }, { key: "mgsc", label: "합병비율" },
-     { key: "mghlsc", label: "합병형태" }, { key: "mgmthn", label: "합병방법" },
-     { key: "mg_pp", label: "합병목적" }]
-  );
-
-  registerEventTool(server,
-    "opendart_division", "회사분할 결정 (Division Decision)",
-    "Get corporate division decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "cmpDvDecsn",
-    [...defaultColumns,
-     { key: "dvnm", label: "분할상대방" }, { key: "dvsc", label: "분할비율" },
-     { key: "dvhlsc", label: "분할형태" }]
-  );
-
-  registerEventTool(server,
-    "opendart_division_merger", "분할합병 결정 (Division-Merger Decision)",
-    "Get corporate division-merger decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "cmpDvmgDecsn",
-    [...defaultColumns,
-     { key: "dvmgnm", label: "분할합병상대방" }, { key: "dvmgsc", label: "비율" }]
-  );
-
-  // --- Business/Asset Transfer ---
-  registerEventTool(server,
-    "opendart_business_acquisition", "영업양수 결정 (Business Acquisition)",
-    "Get business acquisition decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "bsnInhDecsn",
-    [...defaultColumns,
-     { key: "bsninh_trfnm", label: "양도인" }, { key: "bsninh_pp", label: "양수목적" }]
-  );
-
-  registerEventTool(server,
-    "opendart_business_transfer", "영업양도 결정 (Business Transfer)",
-    "Get business transfer decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "bsnTrfDecsn",
-    [...defaultColumns,
-     { key: "bsntrf_inhnm", label: "양수인" }, { key: "bsntrf_pp", label: "양도목적" }]
-  );
-
-  registerEventTool(server,
-    "opendart_tangible_asset_acquisition", "유형자산 양수 결정 (Tangible Asset Acquisition)",
-    "Get tangible asset acquisition decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "tgastInhDecsn",
-    [...defaultColumns,
-     { key: "tgastinh_trfnm", label: "양도인" }, { key: "tgastinh_pp", label: "양수목적" }]
-  );
-
-  registerEventTool(server,
-    "opendart_tangible_asset_transfer", "유형자산 양도 결정 (Tangible Asset Transfer)",
-    "Get tangible asset transfer decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "tgastTrfDecsn",
-    [...defaultColumns,
-     { key: "tgasttrf_inhnm", label: "양수인" }, { key: "tgasttrf_pp", label: "양도목적" }]
-  );
-
-  registerEventTool(server,
-    "opendart_other_stock_acquisition", "타법인 주식 취득 결정 (Other Corp Stock Acquisition)",
-    "Get other corporation stock acquisition decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "otcprStkInvscrInhDecsn",
-    [...defaultColumns,
-     { key: "otcprstkinhtrfnm", label: "양도인" }, { key: "otcprsstkinhpp", label: "취득목적" }]
-  );
-
-  registerEventTool(server,
-    "opendart_other_stock_transfer", "타법인 주식 처분 결정 (Other Corp Stock Transfer)",
-    "Get other corporation stock transfer decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "otcprStkInvscrTrfDecsn",
-    [...defaultColumns,
-     { key: "otcprstktrfinhnm", label: "양수인" }, { key: "otcprstktrfpp", label: "처분목적" }]
-  );
-
-  registerEventTool(server,
-    "opendart_asset_transfer_putback", "자산양수도 (풋백옵션) (Asset Transfer/Putback)",
-    "Get asset transfer and put-back option details.\nArgs: corp_code, bgn_de, end_de",
-    "astInhtrfEtcPtbkOpt",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_stock_exchange_transfer", "주식교환/이전 결정 (Stock Exchange Transfer)",
-    "Get stock exchange and transfer decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "stkExtrDecsn",
-    [...defaultColumns,
-     { key: "stkextrnm", label: "상대방" }, { key: "stkextrsc", label: "교환비율" }]
-  );
-
-  // --- Treasury Stock ---
-  registerEventTool(server,
-    "opendart_treasury_acquisition_decision", "자기주식 취득 결정 (Treasury Stock Acquisition)",
-    "Get treasury stock acquisition decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "tsstkAqDecsn",
-    [...defaultColumns,
-     { key: "aq_stk_knd", label: "주식종류" }, { key: "aq_stk_cnt", label: "취득주식수" },
-     { key: "aq_pp", label: "취득목적" }]
-  );
-
-  registerEventTool(server,
-    "opendart_disposal_treasury_stock", "자기주식 처분 결정 (Treasury Stock Disposal)",
-    "Get treasury stock disposal decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "tsstkDpDecsn",
-    [...defaultColumns,
-     { key: "dp_stk_knd", label: "주식종류" }, { key: "dp_stk_cnt", label: "처분주식수" },
-     { key: "dp_prc", label: "처분가격" }, { key: "dp_pp", label: "처분목적" }]
-  );
-
-  registerEventTool(server,
-    "opendart_treasury_trust_contract", "자기주식신탁 체결 (Treasury Trust Contract)",
-    "Get treasury stock trust contract decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "tsstkAqTrctrCnsDecsn",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_treasury_trust_termination", "자기주식신탁 해지 (Treasury Trust Termination)",
-    "Get treasury stock trust contract termination decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "tsstkAqTrctrCcDecsn",
-    [...defaultColumns]
-  );
-
-  // --- Bonds ---
-  registerEventTool(server,
-    "opendart_convertible_bond", "전환사채 발행 결정 (Convertible Bond)",
-    "Get convertible bond issuance decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "cvbdIsDecsn",
-    [...defaultColumns,
-     { key: "bd_tm", label: "사채종류" }, { key: "bd_fta", label: "발행총액" },
-     { key: "atcsc", label: "전환비율" }]
-  );
-
-  registerEventTool(server,
-    "opendart_bond_with_warrant", "신주인수권부사채 발행 결정 (Bond with Warrant)",
-    "Get warrant bond issuance decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "bdwtIsDecsn",
-    [...defaultColumns,
-     { key: "bd_tm", label: "사채종류" }, { key: "bd_fta", label: "발행총액" }]
-  );
-
-  registerEventTool(server,
-    "opendart_exchangeable_bond", "교환사채 발행 결정 (Exchangeable Bond)",
-    "Get exchangeable bond issuance decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "exbdIsDecsn",
-    [...defaultColumns,
-     { key: "bd_tm", label: "사채종류" }, { key: "bd_fta", label: "발행총액" }]
-  );
-
-  registerEventTool(server,
-    "opendart_contingent_bond", "조건부자본증권 발행 결정 (Contingent Bond)",
-    "Get contingent capital securities issuance decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "wdCocobdIsDecsn",
-    [...defaultColumns,
-     { key: "bd_tm", label: "증권종류" }, { key: "bd_fta", label: "발행총액" }]
-  );
-
-  registerEventTool(server,
-    "opendart_stock_bond_acquisition", "주식관련사채 양수 결정 (Stock Bond Acquisition)",
-    "Get stock-related bond acquisition decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "stkrtbdInhDecsn",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_stock_bond_transfer", "주식관련사채 양도 결정 (Stock Bond Transfer)",
-    "Get stock-related bond transfer decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "stkrtbdTrfDecsn",
-    [...defaultColumns]
-  );
-
-  // --- Stock Dividend ---
-  registerEventTool(server,
-    "opendart_stock_dividend", "주식배당 결정 (Stock Dividend)",
-    "Get stock dividend decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "stDecsn",
-    [...defaultColumns,
-     { key: "stk_knd", label: "주식종류" }, { key: "stk_co", label: "주식수" },
-     { key: "stk_fv", label: "액면가" }, { key: "stk_std_dt", label: "배당기준일" }]
-  );
-
-  // --- Overseas Listing ---
-  registerEventTool(server,
-    "opendart_overseas_listing_decision", "해외상장 결정 (Overseas Listing Decision)",
-    "Get overseas securities market listing decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "ovLstDecsn",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_overseas_delisting_decision", "해외상장폐지 결정 (Overseas Delisting Decision)",
-    "Get overseas securities market delisting decision reports.\nArgs: corp_code, bgn_de, end_de",
-    "ovDlstDecsn",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_overseas_listing", "해외상장 (Overseas Listing)",
-    "Get overseas securities market listing status.\nArgs: corp_code, bgn_de, end_de",
-    "ovLst",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_overseas_delisting", "해외상장폐지 (Overseas Delisting)",
-    "Get overseas securities market delisting status.\nArgs: corp_code, bgn_de, end_de",
-    "ovDlst",
-    [...defaultColumns]
-  );
-
-  // --- Creditor / Legal / Business ---
-  registerEventTool(server,
-    "opendart_creditor_management_start", "채권은행관리절차 개시 (Creditor Management Start)",
-    "Get creditor bank management procedure initiation reports.\nArgs: corp_code, bgn_de, end_de",
-    "bnkMngtPcbg",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_creditor_management_stop", "채권은행관리절차 중단 (Creditor Management Stop)",
-    "Get creditor bank management procedure termination reports.\nArgs: corp_code, bgn_de, end_de",
-    "bnkMngtPcsp",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_default_occurrence", "채무불이행 (Default Occurrence)",
-    "Get information on corporate defaults.\nArgs: corp_code, bgn_de, end_de",
-    "dfOcr",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_lawsuit", "소송 제기 (Lawsuit Filing)",
-    "Get lawsuit filings and legal actions.\nArgs: corp_code, bgn_de, end_de",
-    "lwstLg",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_business_suspension", "영업정지 (Business Suspension)",
-    "Get business suspension details.\nArgs: corp_code, bgn_de, end_de",
-    "bsnSp",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_rehabilitation", "회생절차 개시 (Rehabilitation Filing)",
-    "Get rehabilitation procedure filing reports.\nArgs: corp_code, bgn_de, end_de",
-    "ctrcvsBgrq",
-    [...defaultColumns]
-  );
-
-  registerEventTool(server,
-    "opendart_dissolution", "해산사유 발생 (Dissolution Event)",
-    "Get dissolution event occurrence reports.\nArgs: corp_code, bgn_de, end_de",
-    "dsRsOcr",
-    [...defaultColumns]
-  );
+      const rows = newestFirst(data.list ?? []);
+      const rest = rows.slice(DETAILED);
+      return [
+        `## ${koName}`,
+        `${rows[0]?.corp_name}, ${rows.length}건. 정정공시가 있으면 마지막으로 정정한 내용입니다.`,
+        ...rows.slice(0, DETAILED).map((r) => `\n### 접수일 ${receiptDate(r.rcept_no)}\n원문 ${viewerUrl(r.rcept_no)}\n\n${fieldList(r, shown)}`),
+        rest.length ? `\n### 나머지 ${rest.length}건\n기간을 좁혀 조회하면 자세히 볼 수 있습니다.\n\n${table(["접수일", "접수번호"], rest.map((r) => [receiptDate(r.rcept_no), String(r.rcept_no)]))}` : "",
+      ].join("\n").trimEnd();
+    });
+  }
 }

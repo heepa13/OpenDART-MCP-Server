@@ -1,86 +1,39 @@
-const STATUS_MESSAGES: Record<string, { ko: string; en: string }> = {
-  "000": { ko: "정상", en: "Success" },
-  "010": { ko: "등록되지 않은 키입니다", en: "Unregistered API key" },
-  "011": { ko: "사용할 수 없는 키입니다", en: "Disabled API key" },
-  "013": { ko: "조회된 데이터가 없습니다", en: "No data found" },
-  "020": {
-    ko: "요청 제한을 초과하였습니다",
-    en: "Request limit exceeded. Please wait or use your own API key.",
-  },
-  "100": { ko: "필드의 부적절한 값입니다", en: "Invalid field value" },
-  "800": {
-    ko: "일일 요청 한도를 초과하였습니다",
-    en: "Daily request limit exceeded. Try again tomorrow or use your own API key.",
-  },
-  "900": {
-    ko: "정의되지 않은 오류가 발생하였습니다",
-    en: "Undefined error occurred",
-  },
+import { spec } from "./spec";
+
+/** 상태 코드마다 사용자가 이어서 할 수 있는 일 */
+const NEXT_STEP: Record<string, string> = {
+  "010": "OpenDART 누리집(https://opendart.fss.or.kr)의 인증키 관리에서 키를 확인하세요.",
+  "011": "OpenDART 누리집(https://opendart.fss.or.kr)의 인증키 관리에서 키 상태를 확인하세요.",
+  "020": "하루 조회 한도를 넘었습니다. 내일 다시 조회하세요.",
+  "021": "회사를 100곳 이하로 나눠 조회하세요.",
+  "800": "금감원 점검이 끝난 뒤 다시 조회하세요.",
 };
 
+/** 금감원이 자료 대신 돌려준 오류. 금감원이 적어 준 까닭을 그대로 전한다. */
 export class OpenDartError extends Error {
-  constructor(
-    public statusCode: string,
-    public endpoint: string,
-  ) {
-    const msgs = STATUS_MESSAGES[statusCode] || STATUS_MESSAGES["900"];
-    super(`[OpenDART ${statusCode}] ${msgs.en} / ${msgs.ko} (endpoint: ${endpoint})`);
+  constructor(readonly status: string, message: string | undefined, readonly endpoint: string) {
+    const reason = message?.trim() || spec.messages[status] || "금감원이 알 수 없는 응답을 보냈습니다.";
+    super([`[OpenDART ${status}] ${reason}`, NEXT_STEP[status]].filter(Boolean).join(" "));
     this.name = "OpenDartError";
   }
 }
 
+const NETWORK = {
+  timeout: "금감원 서버의 응답이 늦어 조회를 멈췄습니다.",
+  network: "금감원 서버에 연결하지 못했습니다.",
+  http: "금감원 서버가 오류를 돌려주었습니다.",
+  body: "금감원 서버가 자료 대신 안내 화면을 보냈습니다. 점검 중이거나 접속이 몰린 때일 수 있습니다.",
+};
+
+/** 금감원 서버까지 가지 못했거나 제대로 된 답을 받지 못한 경우 */
 export class OpenDartNetworkError extends Error {
-  constructor(
-    public type: "timeout" | "network" | "http",
-    public endpoint: string,
-    public attempt: number,
-    public maxAttempts: number,
-    public httpStatus?: number,
-  ) {
-    const messages: Record<string, { ko: string; en: string }> = {
-      timeout: {
-        ko: `요청 시간 초과 (${attempt}/${maxAttempts}회 시도). OpenDART 서버 응답이 느립니다. 잠시 후 다시 시도해주세요.`,
-        en: `Request timeout (attempt ${attempt}/${maxAttempts}). OpenDART server is slow. Please try again shortly.`,
-      },
-      network: {
-        ko: `네트워크 연결 실패 (${attempt}/${maxAttempts}회 시도). OpenDART 서버에 연결할 수 없습니다.`,
-        en: `Network connection failed (attempt ${attempt}/${maxAttempts}). Cannot reach OpenDART server.`,
-      },
-      http: {
-        ko: `HTTP ${httpStatus || ""} 서버 오류 (${attempt}/${maxAttempts}회 시도).`,
-        en: `HTTP ${httpStatus || ""} server error (attempt ${attempt}/${maxAttempts}).`,
-      },
-    };
-    const msg = messages[type];
-    super(`[OpenDART] ${msg.en} / ${msg.ko} (endpoint: ${endpoint})`);
+  constructor(readonly kind: keyof typeof NETWORK, readonly attempts: number, readonly httpStatus?: number) {
+    const detail = [httpStatus && `HTTP ${httpStatus}`, attempts && `${attempts}번 시도`].filter(Boolean).join(", ");
+    super(`[OpenDART] ${NETWORK[kind]} 잠시 뒤 다시 조회하세요.${detail && ` (${detail})`}`);
     this.name = "OpenDartNetworkError";
   }
 }
 
-export function isNoData(status: string): boolean {
-  return status === "013";
-}
-
-export function checkResponse(data: { status: string; message: string }, endpoint: string): void {
-  if (data.status === "000" || data.status === "013") return;
-  throw new OpenDartError(data.status, endpoint);
-}
-
 export function formatApiError(error: unknown): string {
-  if (error instanceof OpenDartNetworkError) {
-    if (error.type === "timeout") {
-      return `${error.message}\n\n💡 OpenDART API 서버가 일시적으로 느린 상태입니다. 잠시 후 다시 시도해주세요.`;
-    }
-    if (error.type === "network") {
-      return `${error.message}\n\n💡 인터넷 연결 또는 OpenDART 서버 상태를 확인해주세요. (https://opendart.fss.or.kr)`;
-    }
-    return error.message;
-  }
-  if (error instanceof OpenDartError) {
-    return error.message;
-  }
-  if (error instanceof Error) {
-    return `[OpenDART Error] ${error.message}`;
-  }
-  return "[OpenDART Error] An unexpected error occurred.";
+  return error instanceof Error ? error.message : "[OpenDART] 알 수 없는 오류가 났습니다.";
 }
