@@ -47,6 +47,31 @@ test("입력이 틀리면 무엇을 고칠지 알려 준다", async () => {
   assert.match(JSON.stringify(body), /고유번호는 여덟 자리/);
 });
 
+// 예전 도구 목록을 기억하는 대화나, AI 가 bsns_year 처럼 금감원 이름을 넣은 경우. 말없이 빼면 묻지 않은 회사나 연도를 답하게 된다.
+test("없는 인자를 넣으면 조회하지 않고 쓸 수 있는 인자를 알려 준다", async () => {
+  const calls = fakeDart(() => none);
+  const ask = async (name: string, args: object, query = "") => (await rpc("tools/call", { name, arguments: args }, { key: "k", query })).body.result;
+  for (const [name, args, wrong, right] of [
+    ["opendart_search_disclosure", { corp_code: "00126380", pblntf_ty: "A" }, /corp_code, pblntf_ty/, /company, type/],
+    ["opendart_financial_statements", { company: "삼성전자", bsns_year: "2023" }, /bsns_year/, /year/],
+    ["opendart_status", { corp_code: "00126380" }, /corp_code/, /없/],
+  ] as const) {
+    const r = await ask(name, args);
+    assert.equal(r.isError, true, name);
+    assert.match(r.content[0].text, wrong);
+    assert.match(r.content[0].text, right);
+  }
+  assert.equal((await ask("opendart_lawsuit", { corp_code: "00113359", bgn_de: "20250101", end_de: "20251231", company: "교보증권" }, "tools=all")).isError, true);
+  assert.equal(calls.length, 0, "금감원에 묻지 않는다");
+});
+
+test("도구 목록에도 정해진 인자만 받는다고 적는다", async () => {
+  for (const query of ["", "tools=all"]) {
+    const { body } = await rpc("tools/list", {}, { headers: { "mcp-protocol-version": "2025-11-25" }, query });
+    for (const t of body.result.tools) assert.equal(t.inputSchema.additionalProperties, false, t.name);
+  }
+});
+
 test("예전에 멈추던 HEAD 요청에 바로 답한다", async () => {
   const { HEAD } = await route();
   assert.equal(HEAD().status, 405);

@@ -1,5 +1,4 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import { z } from "zod";
 import { apiKeySource, getJson, resolveApiKey } from "@/lib/opendart/client";
 import { listAsOf } from "@/lib/opendart/corp";
 import { formatApiError } from "@/lib/opendart/errors";
@@ -7,6 +6,7 @@ import { spec } from "@/lib/opendart/spec";
 import { newVersionNote } from "@/lib/version";
 import { version } from "@/package.json";
 import { registerXbrlTaxonomy } from "../financial";
+import { toolInput } from "../shared";
 import { registerSearchCompany } from "../workflows";
 import { registerCompany } from "./company";
 import { registerEvents } from "./events";
@@ -51,7 +51,7 @@ function registerStatus(server: McpServer) {
   server.registerTool("opendart_status", {
     title: "연결 상태",
     description: "인증키가 작동하는지, 서버 버전과 새 버전이 있는지, 자료 기준일을 확인한다. 인증키 오류가 나거나 연결 방법을 물을 때 쓴다",
-    inputSchema: z.object({}),
+    inputSchema: toolInput({}),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   }, async () => {
     const [key, note] = await Promise.all([keyStatus(), newVersionNote()]);

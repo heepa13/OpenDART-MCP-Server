@@ -21,6 +21,19 @@ export const inputs = {
 const part = z.number().int().min(1).default(1).describe("결과가 길어 나뉘었을 때 몇 번째 부분을 볼지");
 
 /**
+ * 도구의 인자. 정해진 이름만 받는다. 없는 이름(bsns_year, corp_code)을 말없이 빼면 묻지 않은 연도나 회사를 답하게 되므로,
+ * 조회하지 않고 쓸 수 있는 이름을 알려 준다.
+ */
+export function toolInput<S extends z.ZodRawShape>(shape: S) {
+  const names = Object.keys(shape).join(", ");
+  return z.strictObject(shape, {
+    error: (issue) => (issue.code === "unrecognized_keys"
+      ? `없는 인자입니다: ${issue.keys.join(", ")}. ${names ? `쓸 수 있는 인자: ${names}` : "이 도구에는 넣을 인자가 없습니다"}.`
+      : undefined),
+  });
+}
+
+/**
  * 조회 도구 하나를 등록한다. 인증키 찾기, 분량 줄이기, 오류 안내를 여기서 한 번에 처리한다.
  * run 은 보여 줄 글을 돌려준다. 줄 수를 미리 알 수 없는 도구는 paged 로 나눠 볼 수 있게 한다.
  * keyless 는 인증키 인자를 받지 않는다. 대화에 키를 적게 하지 않으려는 것이다.
@@ -36,7 +49,7 @@ export function registerQuery<S extends z.ZodRawShape>(
     {
       title: config.title,
       description: config.description,
-      inputSchema: z.object({ ...config.input, ...(config.paged ? { part } : {}), ...(config.keyless ? {} : { api_key: inputs.apiKey }) }),
+      inputSchema: toolInput({ ...config.input, ...(config.paged ? { part } : {}), ...(config.keyless ? {} : { api_key: inputs.apiKey }) }),
       annotations: READ_ONLY,
     },
     async (args) => {

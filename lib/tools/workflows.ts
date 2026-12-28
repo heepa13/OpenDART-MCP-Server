@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { listAsOf, searchCompanies, statusOf } from "@/lib/opendart/corp";
 import { cell, table } from "@/lib/opendart/render";
+import { toolInput } from "./shared";
 
 /** 금감원에 묻지 않고 저장해 둔 회사 목록에서 찾으므로 인증키가 필요 없다. */
 export function registerSearchCompany(server: McpServer, { title, description, footer }: { title: string; description: string; footer?: () => Promise<string | undefined> }) {
@@ -10,7 +11,7 @@ export function registerSearchCompany(server: McpServer, { title, description, f
     {
       title,
       description,
-      inputSchema: z.object({
+      inputSchema: toolInput({
         query: z.string().min(1).describe("회사 이름, 종목코드 6자리, 고유번호 8자리"),
         limit: z.number().int().min(1).max(30).default(10).describe("최대 몇 곳까지 보여 줄지"),
       }),
