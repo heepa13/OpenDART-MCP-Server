@@ -1,123 +1,57 @@
 # OpenDART MCP Server - AI 도구 사용 가이드
 
-## 기본 워크플로우
-
-1. **회사 찾기**: `opendart_search_company`로 corp_code를 먼저 조회
-2. **정보 조회**: corp_code를 사용하여 원하는 도구 호출
+서버는 연결할 때 `lib/tools/grouped/index.ts`의 `INSTRUCTIONS`를 AI에게 보냅니다. 아래는 그보다 자세한 설명입니다.
 
 ## 상황별 도구 선택
 
-### 회사 찾기
-| 상황 | 도구 |
-|------|------|
-| 회사명/종목코드로 기업코드 찾기 | `opendart_search_company` |
-| 기업 기본정보 (대표이사, 주소, 업종 등) | `opendart_get_company_info` |
-| 공시 검색 | `opendart_search_disclosure` |
+회사를 먼저 찾지 않아도 됩니다. `company`에 이름이나 종목코드를 바로 넣고, 여러 곳은 쉼표로 잇습니다.
 
-### 재무 정보
-| 상황 | 도구 | 파라미터 참고 |
-|------|------|-------------|
-| 매출/영업이익/순이익 등 주요 계정 | `opendart_single_financial_accounts` | fs_div를 비우면 연결과 별도를 모두 보여 줌 |
-| 전체 재무제표 (BS/IS/CF 모든 항목) | `opendart_full_financial_statement` | |
-| 여러 회사 재무 비교 (최대 100개) | `opendart_multi_financial_accounts` | corp_code를 콤마로 구분 |
-| 수익성/안정성/성장성/활동성 지표 | `opendart_single_financial_index` | idx_cl_code를 비우면 네 분류 모두 |
-| 여러 회사 지표 비교 | `opendart_multi_financial_index` | |
-| XBRL 계정 분류 체계 | `opendart_xbrl_taxonomy` | sj_div: BS1, IS1, CF1 등 |
-| 배당 정보 | `opendart_dividend_info` | |
+| 상황 | 도구 | 넣을 것 |
+|------|------|------|
+| 매출, 영업이익, 자산 등 주요 계정 | `opendart_financial_statements` | `company` |
+| 재무제표의 모든 계정 | `opendart_financial_statements` | `statements`에 재무상태표, 손익계산서, 현금흐름표, 자본변동표 |
+| 여러 회사 재무 비교 | `opendart_financial_statements` | `company`에 여러 곳 |
+| 부채비율, ROE 등 지표 | `opendart_financial_ratios` | `category`는 비워도 됨 |
+| 감사인, 감사의견, 핵심감사사항 | `opendart_report_items` | `items`: 감사의견 |
+| 감사보수와 감사시간 | `opendart_report_items` | `items`: 감사용역 |
+| 발행주식수, 자기주식 수 | `opendart_report_items` | `items`: 주식총수 |
+| 주주, 임원, 직원, 보수, 배당, 출자, 사채 잔액 | `opendart_report_items` | `items`에 여러 개 |
+| 유상증자, 전환사채, 합병, 소송 등 | `opendart_major_events` | `events`. 비우면 낸 공시 목록 |
+| 5% 대량보유, 임원·주요주주 소유 | `opendart_major_events` | `events`: 대량보유, 임원주요주주소유 |
+| 공모 조건, 인수인, 자금 사용 목적 | `opendart_securities_registration` | `types`는 비워도 됨 |
+| 비상장사의 감사보고서 찾기 | `opendart_search_disclosure` | `type`: 외부감사 |
+| 대표자, 결산월, 보고서를 내는 회사인지 | `opendart_get_company_info` | `company` |
+| 이름이 분명하지 않은 회사 | `opendart_search_company` | `query` |
+| 인증키 오류, 연결 방법, 새 버전 | `opendart_status` | 없음 |
 
-### 주주/임원 정보
-| 상황 | 도구 |
-|------|------|
-| 최대주주 현황 | `opendart_largest_shareholder` |
-| 최대주주 변동 | `opendart_largest_shareholder_change` |
-| 소액주주 현황 | `opendart_minority_shareholder` |
-| 임원 현황 (직위, 담당업무) | `opendart_executive_status` |
-| 직원 현황 (인원, 급여) | `opendart_employee_status` |
-| 보수 상위 5인 | `opendart_top5_compensation` |
-| 이사/감사 개인별 보수 | `opendart_individual_compensation` |
-| 이사/감사 전체 보수 | `opendart_total_compensation` |
-| 이사/감사 유형별 보수 | `opendart_compensation_by_type` |
-| 주주총회 승인 보수한도 | `opendart_compensation_approval` |
-| 사외이사 현황 | `opendart_outside_director` |
+회사가 하나로 정해지지 않으면(포스코, 유플러스, 신우) 도구가 조회하지 않고 후보를 돌려줍니다. 맞는 회사의 고유번호를 넣어 다시 부르고, 분명하지 않으면 사용자에게 묻습니다.
 
-### 주식/자본 정보
-| 상황 | 도구 |
-|------|------|
-| 발행주식 총수 | `opendart_total_shares` |
-| 증자/감자 현황 | `opendart_stock_issuance_status` |
-| 자기주식 취득/처분 | `opendart_treasury_stock` |
+## 연도와 보고서
 
-### 대량보유/임원 보유
-| 상황 | 도구 |
-|------|------|
-| 대량보유 (5%+ 지분) | `opendart_major_stockholding` |
-| 임원 주식 보유 | `opendart_executive_stockholding` |
-
-### 주요사항보고서 (기간 검색: bgn_de ~ end_de)
-| 상황 | 도구 |
-|------|------|
-| 유상증자 결정 | `opendart_capital_increase` |
-| 무상증자 결정 | `opendart_free_capital_increase` |
-| 감자 결정 | `opendart_capital_decrease` |
-| 합병 결정 | `opendart_merger` |
-| 회사분할 | `opendart_division` |
-| 전환사채(CB) 발행 | `opendart_convertible_bond` |
-| 신주인수권부사채(BW) | `opendart_bond_with_warrant` |
-| 교환사채(EB) | `opendart_exchangeable_bond` |
-| 자기주식 취득 결정 | `opendart_treasury_acquisition_decision` |
-| 자기주식 처분 결정 | `opendart_disposal_treasury_stock` |
-| 영업양수 | `opendart_business_acquisition` |
-| 영업양도 | `opendart_business_transfer` |
-| 소송 | `opendart_lawsuit` |
-| 회생절차 | `opendart_rehabilitation` |
-
-### 감사/채무
-| 상황 | 도구 |
-|------|------|
-| 감사인/감사의견 | `opendart_auditor_opinion` |
-| 회계감사 계약 | `opendart_audit_service_contract` |
-| 채무증권 발행실적 | `opendart_debt_securities` |
-| 회사채 잔액 | `opendart_corporate_bond` |
-| 타법인 출자 현황 | `opendart_investment_in_others` |
-
-## ⚠️ 연도 해석 규칙 (중요)
-
-`bsns_year`는 보고서가 **다루는 사업연도**이며, 제출 연도가 아닙니다.
-- "2025년 사업보고서" → `bsns_year: "2025"` (O)
-- "2025년 사업보고서" → `bsns_year: "2024"` (X, 절대 1을 빼지 마세요)
-- 2025년 사업보고서는 2025 사업연도를 다루며, 2026년 3월경에 제출됩니다.
-
-## 파라미터 참고
-
-### reprt_code (보고서 구분)
-| 코드 | 의미 |
-|------|------|
-| 11011 | 사업보고서 (연간) |
-| 11012 | 반기보고서 |
-| 11013 | 1분기보고서 |
-| 11014 | 3분기보고서 |
-
-### fs_div (재무제표 구분)
-| 코드 | 의미 |
-|------|------|
-| CFS | 연결재무제표 (전체 재무제표의 기본값) |
-| OFS | 별도재무제표 |
-
-### 날짜 형식
-- `bgn_de`, `end_de`: YYYYMMDD (예: "20240101")
-- `bsns_year`: YYYY (예: "2024")
+- `year`와 `report`를 비우면 가장 최근에 낸 보고서를 봅니다. 연간 수치를 물으면 `report`를 사업보고서로 정합니다.
+- `year`는 **보고서 이름에 적힌 해**이며, 제출한 해가 아닙니다. "2025년 사업보고서"는 `2025`이고, 1을 빼지 않습니다.
+- 12월 결산이 아닌 회사도 같습니다. 3월 결산 회사의 `사업보고서 (2026.03)`은 `2026`입니다.
+- 분기보고서에는 발행주식수, 직원, 자기주식 같은 항목을 적지 않는 회사가 많습니다. 값이 없으면 반기보고서, 사업보고서 차례로 찾고 결과에 그렇게 적습니다. 답할 때 어느 보고서의 값인지 밝힙니다.
 
 ## 값을 읽을 때 주의할 것
 
-- **주요사항보고서와 증권신고서의 조회 기간은 최초 접수일 기준입니다.** 기간 안에 정정공시만 있으면 나오지 않으므로, 자료가 없다고 나오면 `bgn_de`를 앞당겨 다시 조회합니다.
-- **분기·반기 손익계산서는 3개월과 누적이 다른 칸입니다.** 현금흐름표와 자본변동표는 누적만 있습니다.
+- **주요사항보고서와 증권신고서의 조회 기간은 최초 접수일 기준입니다.** 기간 안에 정정공시만 있으면 나오지 않으므로, 자료가 없다고 나오면 `from`을 앞당겨 다시 조회합니다.
+- **분기·반기 손익계산서는 3개월과 누적이 다른 칸입니다.** 현금흐름표와 자본변동표는 누적만 있습니다. 여러 회사를 비교한 표의 손익은 누적입니다.
+- **지분공시(대량보유, 임원·주요주주 소유)는 금감원이 최근 2년쯤의 보고만 줍니다.** 그보다 앞은 없는 것이 아니라 받지 못한 것입니다. `opendart_search_disclosure`에서 찾습니다.
+- **결산월이 회사마다 다릅니다.** 비교한 표에서는 기준일과 기간 칸을 확인합니다.
 - **결과가 길면 나눠서 옵니다.** 끝에 `(1/3)`처럼 적혀 있으면 같은 조건에 `part`를 2, 3으로 넣어 이어서 봅니다. 앞부분만 보고 합계나 건수를 말하지 않습니다.
 - **외화로 공시하는 회사가 있습니다.** 표 머리의 통화를 확인합니다. 환산한 값이 아닙니다.
 - **감사보수와 비감사보수의 단위는 금감원 자료에 없습니다.** 원문에서 확인합니다.
 - **"발행할 주식의 총수"는 정관상 한도입니다.** 실제 발행주식수는 "발행주식의 총수"입니다.
 
+## 예전 도구 83개
+
+서버 주소에 `tools=all`을 붙이면 묶기 전의 도구가 나옵니다. 두 묶음은 조회하고 표를 만드는 코드를 함께 씁니다.
+
 ## 이 저장소를 고칠 때
 
 - 도구의 주소와 칸 이름은 `data/dart-spec.json`에서 가져옵니다. 이 파일은 손으로 고치지 않고 `npm run update-spec`으로 만듭니다.
-- 새 도구는 `lib/tools/`의 목록에 한 줄을 더합니다. `test/contract.test.ts`가 주소, 필수 인자, 빠진 항목을 검사합니다.
+- 항목이나 공시 종류를 더할 때는 `lib/tools/`의 `PERIODIC`, `EVENTS`, `REGISTRATIONS`, `HOLDINGS` 목록에 한 줄을 더합니다. 예전 도구와 묶은 도구(`lib/tools/grouped/`)에 함께 생깁니다. `test/contract.test.ts`와 `test/grouped.test.ts`가 주소, 필수 인자, 빠진 항목을 검사합니다.
+- 금감원 값의 뜻(분기 금액이 3개월인지 누적인지, 사업연도가 언제인지, `-`가 없음인지 적지 않음인지)은 짐작하지 말고 여러 회사의 원자료로 확인한 뒤 코드에 까닭을 적습니다.
+- **금감원은 조회가 몰리면 접속을 끊습니다.** 요청 하나의 조회량은 `lib/opendart/client.ts`가 막습니다. 여러 회사를 확인하는 스크립트는 동시에 4개, 1분에 200번을 넘기지 않습니다. `Connection reset`이 나오면 재시도하지 않고 멈춥니다.
 - 고치기 전에 실패하는 시험을 먼저 쓰고, 끝나면 `npm test`와 `npm run test:live`를 모두 돌립니다.

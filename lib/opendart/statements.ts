@@ -1,3 +1,4 @@
+import { inOrder } from "./account-order";
 import { amount, cell, isBlank, table, type Row } from "./render";
 
 export const FS_NAMES: Record<string, string> = { CFS: "연결재무제표", OFS: "별도재무제표" };
@@ -83,13 +84,15 @@ function cumulativeTotal(r: Row, income: Row[]): Row {
 
 const isZero = (v: unknown) => isBlank(v) || /^-?0(\.0+)?$/.test(String(v).trim());
 
-/** 한 회사, 한 구분(연결 또는 별도)의 계정을 재무제표별 표로 만든다. */
-export function renderStatements(rows: Row[], reportCode: string, heading = "###"): string {
+export const ORDER_NOTE = "계정은 금감원 표준계정의 순서로 늘어놓았습니다. 회사가 따로 만든 계정은 속한 묶음의 끝에 있고, 금융회사처럼 표준계정이 적은 표는 금감원이 보낸 순서 그대로입니다.";
+
+/** 한 회사, 한 구분(연결 또는 별도)의 계정을 재무제표별 표로 만든다. only 로 일부만 고를 때도 rows 는 모두 받아야 자본변동표를 손익계산서와 맞출 수 있다. */
+export function renderStatements(rows: Row[], reportCode: string, heading = "###", only = STATEMENTS): string {
   const annual = reportCode === "11011";
   const income = rows.filter((r) => r.sj_div === "IS" || r.sj_div === "CIS");
-  const blocks = STATEMENTS.flatMap((statement) => {
+  const blocks = STATEMENTS.filter((s) => only.includes(s)).flatMap((statement) => {
     const equity = statement === "SCE";
-    let own = rows.filter((r) => r.sj_div === statement);
+    let own = inOrder(statement, rows.filter((r) => r.sj_div === statement));
     if (equity && !annual) own = own.map((r) => cumulativeTotal(r, income));
     const columns = periodColumns(statement, annual, own).filter((c) => own.some((r) => !isBlank(c.value(r))));
     // 자본변동표는 변동이 없는 자본 항목까지 0 으로 채워 와서 대부분이 빈 줄이다.

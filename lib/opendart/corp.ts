@@ -10,12 +10,13 @@ export interface Company {
   market: string;
 }
 
-/** 어떻게 찾았는지. alias 는 옛 이름이나 줄임말, fuzzy 는 오타로 보고 찾은 비슷한 이름이다. */
+/** 어떻게 찾았는지. alias 는 옛 이름이나 줄임말, english 는 영문 이름만 같은 것, fuzzy 는 오타로 보고 찾은 비슷한 이름이다. */
 export interface Hit extends Company {
-  by: "exact" | "alias" | "partial" | "fuzzy";
+  by: "exact" | "alias" | "english" | "partial" | "fuzzy";
 }
 
 export const MARKETS: Record<string, string> = { Y: "유가증권", K: "코스닥", N: "코넥스" };
+export const statusOf = (c: Company) => (c.market ? `${MARKETS[c.market]} 상장` : c.stock_code ? "상장폐지" : "비상장");
 
 interface Indexed {
   company: Company;
@@ -67,7 +68,8 @@ function getIndex() {
   });
   const aliases = new Map<string, Set<string>>();
   for (const [alias, code] of aliasList) {
-    const key = normalize(alias);
+    // 'POSCO' 로 찾아도 '포스코' 의 줄임말을 알아보게 한글로 읽은 이름으로 모은다.
+    const key = spell(normalize(alias));
     aliases.set(key, (aliases.get(key) ?? new Set()).add(code));
   }
   return (index = { asOf: file.asOf, all, byCode, byStock, aliases });
@@ -83,8 +85,8 @@ export function lookupCompany(code: string): Company | undefined {
   if (byCode.has(c)) return byCode.get(c);
   const stock = /^\d{3,5}$/.test(c) ? c.padStart(6, "0") : c;
   if (!/^[0-9A-Z]{6}$/.test(stock)) return undefined;
-  // 우선주는 끝자리만 다르다(005935 → 005930).
-  return byStock.get(stock) ?? byStock.get(`${stock.slice(0, 5)}0`);
+  // 우선주는 끝자리가 5·7·9 나 K·L·M 이다(005935, 00088K). 그 밖의 없는 코드는 비슷한 코드로 바꾸지 않는다.
+  return byStock.get(stock) ?? (/^[0-9A-Z]{5}[579KLM]$/.test(c) ? byStock.get(`${c.slice(0, 5)}0`) : undefined);
 }
 
 export const companyName = (corpCode: string) => getIndex().byCode.get(corpCode)?.corp_name ?? `고유번호 ${corpCode}`;
@@ -102,7 +104,7 @@ function rank(x: Indexed, q: { name: string; spelled: string; eng: string; alias
   if (x.spelled.includes(q.spelled)) return 8;
   if (q.eng.length > 3 && x.eng.includes(q.eng)) return 9;
 }
-const foundBy = (score: number): Hit["by"] => (score === 1 || score === 3 ? "alias" : score <= 5 ? "exact" : "partial");
+const foundBy = (score: number): Hit["by"] => (score === 1 || score === 3 ? "alias" : score <= 4 ? "exact" : score === 5 ? "english" : "partial");
 
 function rankChosung(x: Indexed, q: string): number | undefined {
   const c = chosung(x.name);
@@ -147,7 +149,7 @@ export function searchCompanies(query: string, limit = 10): Hit[] {
   if (/^[ㄱ-ㅎ]+$/.test(name)) return collect((x) => rankChosung(x, name)).map((f) => ({ ...f.company, by: "partial" }));
 
   // 한글이 섞였으면 영문 이름과 비교하지 않는다. NH투자증권에서 NH 만 남아 엉뚱한 회사와 같아진다.
-  const q = { name, spelled: spell(name), eng: /[가-힣]/.test(name) ? "" : normalizeEng(query), alias: aliases.get(name) };
+  const q = { name, spelled: spell(name), eng: /[가-힣]/.test(name) ? "" : normalizeEng(query), alias: aliases.get(spell(name)) };
   const found = collect((x) => rank(x, q));
   if (found.length) return found.map((f) => ({ ...f.company, by: foundBy(f.score) }));
 

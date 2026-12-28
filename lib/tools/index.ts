@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { getRequestApiKey } from "@/lib/opendart/client";
+import { apiKeySource } from "@/lib/opendart/client";
 import { registerCompanyTools } from "./company";
 import { registerFinancialTools } from "./financial";
 import { registerDisclosureTools } from "./disclosure";
@@ -8,6 +8,8 @@ import { registerShareholdingTools } from "./shareholding";
 import { registerMajorEventTools } from "./major-events";
 import { registerSecuritiesRegTools } from "./securities-reg";
 import { registerWorkflowTools } from "./workflows";
+
+export { INSTRUCTIONS, registerTools } from "./grouped";
 
 function registerConfigTools(server: McpServer) {
   // Each MCP request runs on a fresh server with no session state, so a key
@@ -44,13 +46,14 @@ function registerConfigTools(server: McpServer) {
       inputSchema: z.object({}),
     },
     async () => {
-      const hasRequestKey = !!getRequestApiKey();
-      const hasEnv = !!process.env.OPENDART_API_KEY;
+      const source = apiKeySource();
 
       let status: string;
-      if (hasRequestKey) {
+      if (source === "url") {
         status = "API key is provided via the server URL (?opendart_key=). / 서버 URL(?opendart_key=)로 API 키가 전달되었습니다.";
-      } else if (hasEnv) {
+      } else if (source === "header") {
+        status = "API key is provided via a request header. / 요청 머리글로 API 키가 전달되었습니다.";
+      } else if (source === "env") {
         status = "Server API key is configured (environment variable). / 서버 API 키가 설정되어 있습니다.";
       } else {
         status =
@@ -65,6 +68,7 @@ function registerConfigTools(server: McpServer) {
   );
 }
 
+/** 묶기 전의 도구 83개. 서버 주소에 tools=all 을 붙이면 쓴다. */
 export function registerAllTools(server: McpServer) {
   registerConfigTools(server);         // API key configuration (first)
   registerWorkflowTools(server);       // Workflow tools (most useful)

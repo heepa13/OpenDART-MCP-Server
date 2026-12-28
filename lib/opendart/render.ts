@@ -64,11 +64,11 @@ export function fieldList(row: Row, fields: Field[]): string {
   return table(["항목", "내용"], used.map(([key, name]) => [labelOf(name), cell(row[key])]));
 }
 
-/** AI 가 한 번에 읽기 좋은 분량 */
-const MAX_CHARS = 70_000;
+/** 한 번에 보여 줄 분량. Claude Code 는 결과가 5만 글자나 2만 5천 토큰을 넘으면 대화에 넣지 않고 파일로 돌린다. */
+const MAX_CHARS = 40_000;
 
 /**
- * 줄 단위로 나눈다. 나뉜 부분마다 그 줄이 속한 제목(회사, 재무제표)과 바로 아래 출처 줄, 표 머리를 다시 적는다.
+ * 줄 단위로 나눈다. 나뉜 부분마다 그 줄이 속한 제목(회사, 재무제표)과 바로 아래 출처 줄들, 표 머리를 다시 적는다.
  * 빠뜨리면 여러 회사의 숫자를 다른 회사에 짝지을 수 있다.
  */
 function split(text: string): string[] {
@@ -83,12 +83,16 @@ function split(text: string): string[] {
     if (!line.startsWith("|")) tableStart = -1;
     else if (tableStart < 0) tableStart = i;
     if (size + line.length > MAX_CHARS) {
-      const tableHead = tableStart >= 0 && i >= tableStart + 2 ? lines.slice(tableStart, tableStart + 2) : [];
+      const tableHead = tableStart >= 0 ? lines.slice(tableStart, Math.min(i, tableStart + 2)) : [];
       const repeated = [...headings.flatMap((h) => [...h.lines, ""]), ...tableHead];
       parts.push(repeated);
       size = repeated.join("\n").length;
     }
-    if (level) headings.push({ level, lines: /^[^#|]/.test(lines[i + 1] ?? "") ? [line, lines[i + 1]] : [line] });
+    if (level) {
+      let end = i + 1;
+      while (/^[^#|]/.test(lines[end] ?? "")) end++;
+      headings.push({ level, lines: lines.slice(i, end) });
+    }
     parts.at(-1)!.push(line);
     size += line.length + 1;
   });

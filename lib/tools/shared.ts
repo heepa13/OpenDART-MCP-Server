@@ -23,11 +23,12 @@ const part = z.number().int().min(1).default(1).describe("결과가 길어 나�
 /**
  * 조회 도구 하나를 등록한다. 인증키 찾기, 분량 줄이기, 오류 안내를 여기서 한 번에 처리한다.
  * run 은 보여 줄 글을 돌려준다. 줄 수를 미리 알 수 없는 도구는 paged 로 나눠 볼 수 있게 한다.
+ * keyless 는 인증키 인자를 받지 않는다. 대화에 키를 적게 하지 않으려는 것이다.
  */
 export function registerQuery<S extends z.ZodRawShape>(
   server: McpServer,
   name: string,
-  config: { title: string; description: string; input: S; paged?: boolean },
+  config: { title: string; description: string; input: S; paged?: boolean; keyless?: boolean },
   run: (args: z.infer<z.ZodObject<S>>, apiKey: string) => Promise<string>,
 ) {
   server.registerTool(
@@ -35,7 +36,7 @@ export function registerQuery<S extends z.ZodRawShape>(
     {
       title: config.title,
       description: config.description,
-      inputSchema: z.object({ ...config.input, ...(config.paged ? { part } : {}), api_key: inputs.apiKey }),
+      inputSchema: z.object({ ...config.input, ...(config.paged ? { part } : {}), ...(config.keyless ? {} : { api_key: inputs.apiKey }) }),
       annotations: READ_ONLY,
     },
     async (args) => {

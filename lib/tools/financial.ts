@@ -4,7 +4,7 @@ import { getJson, isNoData } from "@/lib/opendart/client";
 import { companyName, lookupCompany } from "@/lib/opendart/corp";
 import { cell, dashDate, fieldTable, reportName, table, viewerUrl, type Row } from "@/lib/opendart/render";
 import { getApi } from "@/lib/opendart/spec";
-import { FS_NAMES, renderStatements, unitOf } from "@/lib/opendart/statements";
+import { FS_NAMES, ORDER_NOTE, renderStatements, unitOf } from "@/lib/opendart/statements";
 import { inputs, registerQuery } from "./shared";
 
 const report = { bsns_year: inputs.year, reprt_code: inputs.report };
@@ -12,7 +12,7 @@ const fsDivOptional = z.enum(["CFS", "OFS"]).optional().describe("CFS=연결재�
 
 const PERIOD_NOTE = "분기·반기 손익은 3개월과 누적을 나눠 보여 준다";
 
-const INDEX_CLASSES = { M210000: "수익성", M220000: "안정성", M230000: "성장성", M240000: "활동성" };
+export const INDEX_CLASSES = { M210000: "수익성", M220000: "안정성", M230000: "성장성", M240000: "활동성" };
 const indexClass = z.enum(Object.keys(INDEX_CLASSES) as [string, ...string[]]).optional()
   .describe(`${Object.entries(INDEX_CLASSES).map(([k, v]) => `${k}=${v}`).join(", ")}. 비우면 네 가지 모두`);
 
@@ -27,7 +27,7 @@ function accountsByBasis(rows: Row[], reportCode: string, heading: string): stri
 const codesOf = (list: string) => list.split(",").map((c) => c.trim()).filter(Boolean);
 
 /** 지표 분류마다 따로 조회해야 해서, 분류를 정하지 않으면 네 번 불러 합친다. */
-async function fetchIndex(endpoint: string, args: { corp_code: string; bsns_year: string; reprt_code: string; idx_cl_code?: string }, apiKey: string): Promise<Row[]> {
+export async function fetchIndex(endpoint: string, args: { corp_code: string; bsns_year: string; reprt_code: string; idx_cl_code?: string }, apiKey: string): Promise<Row[]> {
   const classes = args.idx_cl_code ? [args.idx_cl_code] : Object.keys(INDEX_CLASSES);
   const results = await Promise.all(classes.map((idx_cl_code) => getJson(endpoint, { ...args, idx_cl_code }, apiKey)));
   return results.flatMap((d) => d.list ?? []);
@@ -98,7 +98,7 @@ export function registerFinancialTools(server: McpServer) {
       return `${name} 자료가 없습니다. ${other}금감원은 상장사와 사업보고서를 내는 비상장사의 재무제표만 제공합니다.`;
     }
     const rows = data.list ?? [];
-    return `## 전체 재무제표\n${name}, ${unitOf(rows)}, 원문 ${viewerUrl(rows[0]?.rcept_no)}\n계정은 금감원이 보낸 순서이며 보고서에 적힌 순서와 다릅니다.\n\n${renderStatements(rows, args.reprt_code)}`;
+    return `## 전체 재무제표\n${name}, ${unitOf(rows)}, 원문 ${viewerUrl(rows[0]?.rcept_no)}\n${ORDER_NOTE}\n\n${renderStatements(rows, args.reprt_code)}`;
   });
 
   registerQuery(server, "opendart_single_financial_index", {
@@ -115,6 +115,7 @@ export function registerFinancialTools(server: McpServer) {
     title: "다중회사 주요 재무지표 (Multi-Company Indicators)",
     description: "여러 회사(최대 100곳)의 재무지표를 회사별 칸으로 나란히 비교한다. 2023년 3분기보고서부터 있다",
     input: { corp_code: inputs.corpCodes, ...report, idx_cl_code: indexClass },
+    paged: true,
   }, async (args, apiKey) => {
     const rows = await fetchIndex("fnlttCmpnyIndx", args, apiKey);
     if (!rows.length) return noIndex(args);
@@ -128,11 +129,15 @@ export function registerFinancialTools(server: McpServer) {
     ]);
     return [
       `## 다중회사 재무지표\n${reportName(args.bsns_year, args.reprt_code)}`,
-      table(["분류", "지표", ...codes.map(companyName)], lines),
       ...(missing.length ? [`자료가 없는 회사: ${missing.join(", ")}`] : []),
+      table(["분류", "지표", ...codes.map(companyName)], lines),
     ].join("\n\n");
   });
 
+  registerXbrlTaxonomy(server);
+}
+
+export function registerXbrlTaxonomy(server: McpServer, keyless = false) {
   registerQuery(server, "opendart_xbrl_taxonomy", {
     title: "XBRL 표준계정 목록 (XBRL Taxonomy)",
     description: "금감원이 정한 재무제표 양식별 표준 계정ID와 한글 계정명. 특정 회사의 자료가 아니다",
@@ -140,6 +145,8 @@ export function registerFinancialTools(server: McpServer) {
       sj_div: z.enum(["BS1", "BS2", "BS3", "BS4", "IS1", "IS2", "IS3", "IS4", "CIS1", "CIS2", "CIS3", "CIS4", "DCIS1", "DCIS2", "DCIS3", "DCIS4", "DCIS5", "DCIS6", "DCIS7", "DCIS8", "CF1", "CF2", "CF3", "CF4", "SCE1", "SCE2"])
         .describe("홀수=연결, 짝수=별도. BS=재무상태표(1·2 유동/비유동, 3·4 유동성배열), IS=별개의 손익계산서(1·2 기능별, 3·4 성격별), CIS=포괄손익계산서, DCIS=단일 포괄손익계산서, CF=현금흐름표(1·2 직접법, 3·4 간접법), SCE=자본변동표"),
     },
+    paged: true,
+    keyless,
   }, async (args, apiKey) => {
     const data = await getJson("xbrlTaxonomy", args, apiKey);
     if (isNoData(data)) return `${args.sj_div} 양식의 계정이 없습니다.`;

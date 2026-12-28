@@ -6,12 +6,13 @@ API를 발급받아 Claude 커스텀 커넥터로 바로 연결할 수 있습니
 
 ## Features
 
-- **OpenDART API 82개 지원**: 금감원이 JSON으로 제공하는 API를 모두 조회합니다. 파일로만 제공되는 공시 원문과 XBRL 원본은 아직 지원하지 않습니다.
+- **도구 10개로 OpenDART API 82개 조회**: 금감원이 JSON으로 제공하는 API를 모두 조회합니다. 파일로만 제공되는 공시 원문과 XBRL 원본은 아직 지원하지 않습니다.
+- **회사 이름을 바로 입력**: 고유번호를 먼저 찾지 않아도 됩니다. 회사 12만여 곳을 이름, 옛 이름, 줄임말, 초성, 영문 이름, 종목코드로 찾습니다. 회사 목록은 매주 갱신합니다.
+- **최신 보고서 조회**: 연도를 비우면 그 회사가 가장 최근에 낸 보고서를 조회합니다. 3월이나 6월에 결산하는 회사도 같습니다.
+- **여러 회사와 여러 항목을 한 번에**: 회사마다 한 줄로 비교하고, 주주·배당·감사인 같은 항목을 함께 조회합니다.
 - **금감원 명세와 같은 이름**: 표의 칸 이름을 금감원 개발가이드에서 그대로 가져오고, 명세와 다르면 시험에서 걸립니다.
 - **Vercel 배포**: ngrok/터널링 없이 커스텀 커넥터로 바로 연결 가능합니다.
-- **URL 기반 API 키**: 커넥터 URL에 키를 포함하여 설정 없이 즉시 사용 가능합니다.
 - **마크다운 출력**: Claude에서 깔끔하게 렌더링되는 테이블 형태로 출력합니다.
-- **회사 찾기**: 회사 12만여 곳을 이름, 옛 이름, 줄임말, 초성, 영문 이름, 종목코드로 찾습니다. 회사 목록은 매주 갱신합니다.
 
 ## Quick Start
 
@@ -23,99 +24,88 @@ API를 발급받아 Claude 커스텀 커넥터로 바로 연결할 수 있습니
 
 1. [claude.ai](https://claude.ai) 접속
 2. 사용자 지정 > 커넥터 > 사용자 지정 커넥터 추가
-3. URL 입력: `https://your-project.vercel.app/api/mcp?opendart_key=YOUR_API_KEY`
-4. 연결 완료! 별도 설정 없이 바로 사용 가능
+3. URL 입력: `https://your-project.vercel.app/api/mcp`
+4. 인증 방식에서 **API key**를 고르고 발급받은 키를 넣습니다. 키를 보낼 머리글(Send as)은 `x-api-key`로 정합니다.
+5. 추가를 누르면 바로 사용할 수 있습니다.
+
+**API key**를 고를 수 없는 화면이면 요청 머리글(Request headers)에 `x-api-key`를 추가하거나, 주소 끝에 키를 붙입니다: `https://your-project.vercel.app/api/mcp?opendart_key=YOUR_API_KEY`
+
+Claude Code에서는 다음 명령으로 연결합니다.
+
+```bash
+claude mcp add --transport http opendart https://your-project.vercel.app/api/mcp --header "x-api-key: YOUR_API_KEY"
+```
 
 ### 3. 고친 내용 받기
 
 포크해서 쓰는 경우 원본에서 고친 내용이 저절로 반영되지 않습니다. GitHub의 내 포크 화면에서 **Sync fork**를 누르면 Vercel이 새로 배포합니다. 회사 목록도 이때 함께 갱신됩니다.
 
+새 버전이 나오면 회사 찾기와 연결 상태의 결과에 알림이 나옵니다. 서버가 하루에 한 번 GitHub에서 버전 번호를 읽어 비교하며, 보내는 정보는 없습니다.
+
 ## Tools
 
-### Config (2개)
-
-| Tool | 설명 |
+| Tool | 하는 일 |
 |------|------|
-| `set_api_key` | API 키 전달 방법 안내(키는 저장하지 않음. URL `?opendart_key=` 또는 도구별 `api_key` 사용) |
-| `get_api_key_status` | API 키 설정 여부 확인 |
+| `opendart_financial_statements` | 재무제표 조회. 회사 하나는 주요 계정이나 모든 계정, 여러 회사는 한 표로 비교 |
+| `opendart_financial_ratios` | 수익성, 안정성, 성장성, 활동성 지표 비교 |
+| `opendart_report_items` | 사업·반기·분기보고서의 세부 항목 28가지 조회 |
+| `opendart_major_events` | 주요사항보고서 36가지와 지분공시 2가지 조회. 지분공시는 금감원이 최근 2년쯤의 보고만 제공 |
+| `opendart_securities_registration` | 증권신고서 6가지 조회 |
+| `opendart_search_disclosure` | 공시 검색. 제출인(외부감사 공시는 감사인)과 정정 여부 표시 |
+| `opendart_get_company_info` | 기업 개황(대표자, 주소, 결산월)과 어떤 보고서를 내는 회사인지 확인 |
+| `opendart_search_company` | 이름이 분명하지 않은 회사 찾기 |
+| `opendart_xbrl_taxonomy` | XBRL 표준 계정 목록 조회 |
+| `opendart_status` | 인증키와 서버 버전 확인 |
 
-### 회사 검색 & 정보 (3개)
+### 정기보고서 세부 항목
 
-| Tool | 설명 |
+| 분류 | 항목 |
 |------|------|
-| `opendart_search_company` | 이름, 옛 이름, 종목코드로 회사를 찾아 고유번호(corp_code)와 상장 여부 확인 |
-| `opendart_get_company_info` | 기업 개황 (대표이사, 주소, 업종 등) |
-| `opendart_search_disclosure` | 공시 검색 (기간, 유형). 제출인(외부감사 공시는 감사인)과 정정 여부 표시 |
+| 주주 | 최대주주, 최대주주 변동, 소액주주 |
+| 임원·직원 | 임원, 직원, 사외이사 |
+| 보수 | 이사·감사 개인별, 상위 5인, 전체, 유형별, 주주총회 승인금액, 미등기임원 |
+| 주식 | 주식의 총수, 증자·감자, 자기주식, 배당 |
+| 감사 | 감사인과 감사의견, 감사용역(보수, 시간), 비감사용역 |
+| 투자·자금 | 타법인 출자, 공모자금 사용, 사모자금 사용 |
+| 채무증권 | 발행실적, 기업어음, 단기사채, 회사채, 신종자본증권, 조건부자본증권 |
 
-### 재무 정보 (6개)
+### 주요사항보고서와 지분공시
 
-| Tool | 설명 |
+| 분류 | 종류 |
 |------|------|
-| `opendart_single_financial_accounts` | 단일회사 주요계정 (매출, 영업이익, 자산 등) |
-| `opendart_multi_financial_accounts` | 다중회사 주요계정 비교 (최대 100개) |
-| `opendart_full_financial_statement` | 전체 재무제표. 분기 손익은 3개월과 누적을 나눠 표시 |
-| `opendart_single_financial_index` | 단일회사 재무지표 (수익성, 안정성, 성장성) |
-| `opendart_multi_financial_index` | 다중회사 재무지표 비교 |
-| `opendart_xbrl_taxonomy` | XBRL 표준 계정과목 분류 |
+| 자본 | 유상증자, 무상증자, 유무상증자, 감자 |
+| 합병·분할 | 합병, 분할, 분할합병, 주식의 포괄적 교환·이전 |
+| 양수도 | 영업, 유형자산, 타법인 주식, 주권 관련 사채권의 양수와 양도, 기타 자산양수도와 풋백옵션 |
+| 자기주식 | 취득, 처분, 신탁계약 체결, 신탁계약 해지 |
+| 사채 | 전환사채, 신주인수권부사채, 교환사채, 상각형 조건부자본증권 |
+| 해외 상장 | 상장 결정, 상장, 상장폐지 결정, 상장폐지 |
+| 부실·분쟁 | 부도, 영업정지, 회생절차, 해산, 채권은행 관리절차 개시와 중단, 소송 |
+| 지분공시 | 5% 대량보유, 임원·주요주주 소유 |
 
-### 정기보고서 세부 항목 (28개)
+### 증권신고서
 
-| Category | Tools | 설명 |
-|----------|-------|------|
-| 주주 | 3 | 최대주주, 최대주주 변동, 소액주주 현황 |
-| 임원/직원 | 3 | 임원 현황, 직원 현황, 사외이사 |
-| 보수 | 6 | 개인별, 상위 5인, 전체, 유형별, 미등기임원, 주주총회 승인금액 |
-| 주식 | 4 | 주식의 총수, 증자/감자 현황, 자기주식, 배당 |
-| 감사 | 3 | 감사의견, 회계감사 계약, 비감사 서비스 |
-| 채무증권 | 6 | 발행실적, 기업어음, 단기사채, 회사채, 신종자본증권, 조건부자본증권 |
-| 투자/자금 | 3 | 타법인 출자, 공모자금, 사모자금 사용내역 |
+지분증권, 채무증권, 증권예탁증권, 합병, 주식의 포괄적 교환·이전, 분할
 
-### 주주 보유 보고 (2개)
+### 예전 도구 83개를 쓰려면
 
-| Tool | 설명 |
-|------|------|
-| `opendart_major_stockholding` | 대량보유 상황보고 (5% 이상) |
-| `opendart_executive_stockholding` | 임원/주요주주 보유 보고 |
-
-### 주요사항보고서 (36개)
-
-| Category | Tools | 설명 |
-|----------|-------|------|
-| 자본 변동 | 4 | 유상증자, 무상증자, 유무상증자, 감자 |
-| 조직 변경 | 4 | 합병, 분할, 분할합병, 주식교환/이전 |
-| 영업/자산 양수도 | 9 | 영업양수, 영업양도, 유형자산 양수/양도, 타법인 주식 양수/양도, 주권 관련 사채권 양수/양도, 자산양수도(기타)·풋백옵션 |
-| 자기주식 | 4 | 취득, 처분, 신탁 체결, 신탁 해지 |
-| 사채 | 4 | 전환사채, 신주인수권부사채, 교환사채, 조건부자본증권 |
-| 해외상장 | 4 | 상장/폐지 결정, 상장/폐지 현황 |
-| 법률/경영 | 7 | 채권은행관리 개시/중단, 부도, 소송, 영업정지, 회생절차, 해산 |
-
-### 증권신고서 (6개)
-
-| Tool | 설명 |
-|------|------|
-| `opendart_equity_securities_reg` | 지분증권 신고서 |
-| `opendart_debt_securities_reg` | 채무증권 신고서 |
-| `opendart_depositary_receipts_reg` | 예탁증권 신고서 |
-| `opendart_merger_reg` | 합병 신고서 |
-| `opendart_stock_exchange_reg` | 주식교환 신고서 |
-| `opendart_division_reg` | 분할 신고서 |
+2.0에서 도구 83개를 10개로 묶었습니다. 예전 도구 이름을 적어 둔 설정이 있으면 주소에 `tools=all`을 붙여 그대로 쓸 수 있습니다: `https://your-project.vercel.app/api/mcp?tools=all`
 
 ## Usage Examples
 
 Claude에서 다음과 같이 사용하세요:
 
-- "삼성전자의 20XX년 재무제표를 보여줘"
-- "SK하이닉스의 최신 최대주주 현황을 알려줘"
-- "카카오의 최근 공시 10개를 검색해줘"
-- "현대자동차의 20XX년 임원 보수 현황을 보여줘"
-- "LG에너지솔루션에 전환사채 발행 결정이 있었는지 확인해줘"
+- "삼성전자 3분기 누적 매출과 영업이익을 알려줘"
+- "NAVER, 카카오, 엔씨소프트의 최근 실적을 비교해줘"
+- "현대자동차의 감사인, 감사보수, 감사시간을 알려줘"
+- "HLB가 발행한 전환사채의 전환가액과 만기를 찾아줘"
+- "야놀자가 낸 감사보고서를 찾아줘"
 
 ## Tech Stack
 
 - **Runtime**: Next.js 16 + TypeScript
 - **MCP**: mcp-handler 2 + @modelcontextprotocol/server (2026-07-28 규격과 이전 규격 모두 연결)
 - **Deploy**: Vercel (Streamable HTTP, Seoul region 권장)
-- **자료**: `data/dart-spec.json`(금감원 명세), `data/corp-codes.json`(회사 목록)
+- **자료**: `data/dart-spec.json`(금감원 명세), `data/corp-codes.json`(회사 목록), `data/account-order.json`(재무제표 계정 순서)
 
 ## Development
 
@@ -125,9 +115,12 @@ npm test                    # 금감원에 묻지 않는 시험
 npm run test:live           # 금감원에 실제로 묻는 시험 (OPENDART_API_KEY 필요)
 npm run update-spec         # 금감원 개발가이드가 바뀌면 명세 갱신
 npm run update-corp-codes   # 회사 목록 갱신 (OPENDART_API_KEY 필요)
+npm run update-accounts     # 재무제표 계정 순서 갱신 (OPENDART_API_KEY 필요)
 ```
 
 도구의 주소와 칸 이름은 `data/dart-spec.json`에서 가져옵니다. 코드에 항목 이름을 따로 적지 않습니다.
+
+금감원은 짧은 시간에 조회가 몰리면 접속을 끊습니다. 서버는 요청 하나에서 동시에 4건, 모두 150건까지만 조회합니다.
 
 ## License
 

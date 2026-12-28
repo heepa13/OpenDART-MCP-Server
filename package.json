@@ -1,6 +1,6 @@
 {
   "name": "opendart-mcp",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "private": true,
   "engines": {
     "node": ">=22"
@@ -13,7 +13,8 @@
     "test": "tsx --test \"test/*.test.ts\"",
     "test:live": "tsx --test \"test/live/*.test.ts\"",
     "update-spec": "tsx scripts/update-spec.ts",
-    "update-corp-codes": "tsx scripts/update-corp-codes.ts"
+    "update-corp-codes": "tsx scripts/update-corp-codes.ts",
+    "update-accounts": "tsx scripts/update-accounts.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.6.0",

@@ -1,4 +1,5 @@
-import { registerAllTools } from "@/lib/tools";
+import { z } from "zod";
+import { registerAllTools, registerTools } from "@/lib/tools";
 import { runWithRequestApiKey } from "@/lib/opendart/client";
 
 export type Args = Record<string, unknown>;
@@ -7,11 +8,15 @@ export interface Tool {
   title: string;
   description: string;
   inputs: string[];
+  /** 고를 수 있는 값이 정해진 인자의 값 목록 */
+  options(input: string): string[];
+  /** 도구 목록으로 보내는 내용 */
+  definition: object;
   call(args: Args): Promise<{ text: string; isError: boolean }>;
 }
 
-/** 서버에 등록되는 도구를 그대로 모아 온다. 입력 검사와 기본값도 실제와 같이 거친다. */
-export function loadTools(): Map<string, Tool> {
+/** 서버에 등록되는 도구를 그대로 모아 온다. 입력 검사와 기본값도 실제와 같이 거친다. 기본은 옛 도구 83개다. */
+export function loadTools(set: "all" | "grouped" = "all", key = "k".repeat(40)): Map<string, Tool> {
   const tools = new Map<string, Tool>();
   const registerTool = (name: string, config: any, handler: any) => {
     const schema = config.inputSchema;
@@ -20,14 +25,20 @@ export function loadTools(): Map<string, Tool> {
       title: config.title,
       description: config.description,
       inputs: Object.keys(schema?.shape ?? {}),
+      options(input) {
+        let s = schema.shape[input];
+        while (!s.options) s = s.element ?? s.unwrap();
+        return s.options;
+      },
+      definition: { name, title: config.title, description: config.description, inputSchema: z.toJSONSchema(schema, { io: "input" }), annotations: config.annotations },
       async call(args) {
         const parsed = schema ? schema.parse(args) : {};
-        const r = await runWithRequestApiKey("k".repeat(40), () => handler(parsed, {}));
+        const r = await runWithRequestApiKey(key, () => handler(parsed, {}));
         return { text: r.content.map((c: any) => c.text).join("\n"), isError: !!r.isError };
       },
     });
   };
-  registerAllTools({ registerTool } as never);
+  (set === "all" ? registerAllTools : registerTools)({ registerTool } as never);
   return tools;
 }
 

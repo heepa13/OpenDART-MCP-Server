@@ -1,14 +1,31 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { getJson, isNoData } from "@/lib/opendart/client";
+import { getJson, isNoData, type DartResponse } from "@/lib/opendart/client";
 import { MARKETS } from "@/lib/opendart/corp";
-import { cell, dashDate, fieldList, table, viewerUrl } from "@/lib/opendart/render";
+import { cell, dashDate, fieldList, table, viewerUrl, type Row } from "@/lib/opendart/render";
 import { getApi } from "@/lib/opendart/spec";
 import { inputs, registerQuery } from "./shared";
 
 /** 비고 글자 가운데 자료를 쓸 때 알아야 하는 것. 나머지(유·코·넥·채·공)는 소관 기관 구분이다. */
 const REMARKS: Record<string, string> = { 정: "이후 정정신고 있음", 철: "철회됨", 연: "연결 포함" };
 const remarks = (rm: unknown) => [...String(rm ?? "")].flatMap((c) => REMARKS[c] ?? []).join(", ") || "-";
+
+export function companyTable(data: DartResponse): string {
+  const shown = { ...data, corp_cls: MARKETS[String(data.corp_cls)] ?? "기타(비상장 또는 상장폐지)", est_dt: dashDate(data.est_dt), acc_mt: data.acc_mt && `${data.acc_mt}월` };
+  return `## ${cell(data.corp_name)}\n\n${fieldList(shown, getApi("company").fields)}`;
+}
+
+export function disclosureTable(where: string, list: Row[]): string {
+  const rows = list.map((r) => [
+    dashDate(r.rcept_dt),
+    `${cell(r.corp_name)} (${MARKETS[String(r.corp_cls)] ?? "기타"})`,
+    cell(r.report_nm),
+    cell(r.flr_nm),
+    remarks(r.rm),
+    cell(r.rcept_no),
+  ]);
+  return `## 공시검색\n${where}. 원문 주소는 ${viewerUrl("")} 뒤에 접수번호를 붙입니다.\n\n${table(["접수일", "회사", "보고서명", "제출인", "비고", "접수번호"], rows)}`;
+}
 
 export function registerCompanyTools(server: McpServer) {
   registerQuery(server, "opendart_get_company_info", {
@@ -18,8 +35,7 @@ export function registerCompanyTools(server: McpServer) {
   }, async (args, apiKey) => {
     const data = await getJson("company", args, apiKey);
     if (isNoData(data)) return `고유번호 ${args.corp_code} 회사가 없습니다. opendart_search_company 로 고유번호를 찾으세요.`;
-    const shown = { ...data, corp_cls: MARKETS[String(data.corp_cls)] ?? "기타(비상장 또는 상장폐지)", est_dt: dashDate(data.est_dt), acc_mt: data.acc_mt && `${data.acc_mt}월` };
-    return `## ${cell(data.corp_name)}\n\n${fieldList(shown, getApi("company").fields)}`;
+    return companyTable(data);
   });
 
   registerQuery(server, "opendart_search_disclosure", {
@@ -41,19 +57,6 @@ export function registerCompanyTools(server: McpServer) {
   }, async ({ page_no, page_count, ...args }, apiKey) => {
     const data = await getJson("list", { ...args, page_no: String(page_no), page_count: String(page_count) }, apiKey);
     if (isNoData(data)) return "조건에 맞는 공시가 없습니다. 기간(bgn_de, end_de)과 유형을 확인하세요.";
-    const rows = (data.list ?? []).map((r) => [
-      dashDate(r.rcept_dt),
-      `${cell(r.corp_name)} (${MARKETS[String(r.corp_cls)] ?? "기타"})`,
-      cell(r.report_nm),
-      cell(r.flr_nm),
-      remarks(r.rm),
-      cell(r.rcept_no),
-    ]);
-    return [
-      `## 공시검색`,
-      `${data.total_count}건 가운데 ${page_no}/${data.total_page}쪽. 원문 주소는 ${viewerUrl("")} 뒤에 접수번호를 붙입니다.`,
-      "",
-      table(["접수일", "회사", "보고서명", "제출인", "비고", "접수번호"], rows),
-    ].join("\n");
+    return disclosureTable(`${data.total_count}건 가운데 ${page_no}/${data.total_page}쪽`, data.list ?? []);
   });
 }

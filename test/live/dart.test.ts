@@ -1,15 +1,13 @@
 /**
  * 금감원에 실제로 물어보는 시험. 가짜 응답으로는 알 수 없는 것(금감원이 항목을 바꾼 경우)을 잡는다.
  *
- *   OPENDART_API_KEY=발급키 npm run test:live      (조회 100번쯤, 하루 한도 20,000번)
+ *   OPENDART_API_KEY=발급키 npm run test:live      (조회 130번쯤, 하루 한도 20,000번)
  */
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { spec } from "@/lib/opendart/spec";
-import { runWithRequestApiKey } from "@/lib/opendart/client";
-import { registerAllTools } from "@/lib/tools";
-import { row } from "../helpers";
+import { loadTools, pairs, row } from "../helpers";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 const KEY = process.env.OPENDART_API_KEY;
@@ -37,16 +35,7 @@ const BY_KAKAO = new Set(["opendart_largest_shareholder_change", "opendart_stock
 const annual = { bsns_year: "2025", reprt_code: "11011" };
 
 type Args = Record<string, unknown>;
-const tools = new Map<string, { inputs: string[]; call(args: Args): Promise<{ text: string; isError: boolean }> }>();
-registerAllTools({
-  registerTool: (name: string, config: any, handler: any) => tools.set(name, {
-    inputs: Object.keys(config.inputSchema.shape),
-    async call(args) {
-      const r = await runWithRequestApiKey(KEY, () => handler(config.inputSchema.parse(args), {}));
-      return { text: r.content[0].text, isError: !!r.isError };
-    },
-  }),
-} as never);
+const tools = loadTools("all", KEY);
 
 /** 실제로 온 항목 가운데 명세에 없는 것. 요청에 넣은 고유번호를 덧붙여 주는 것은 괜찮다. */
 const unknown = new Set<string>();
@@ -55,7 +44,7 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const res = await real(input, init);
   const endpoint = new URL(String(input)).pathname.split("/").pop()!.replace(".json", "");
   const data = await res.clone().json().catch(() => ({}));
-  const known = new Set(["corp_code", "list", ...(spec.apis[endpoint]?.fields ?? []).map(([k]) => k)]);
+  const known = new Set(["corp_code", "list", "version", ...(spec.apis[endpoint]?.fields ?? []).map(([k]) => k)]);
   const rows = [...(data.list ?? []), ...(data.group ?? []).flatMap(({ title: _, ...g }: Args) => [g, ...((g.list as Args[]) ?? [])])];
   for (const r of rows) for (const k of Object.keys(r)) if (!known.has(k)) unknown.add(`${endpoint}.${k}`);
   return res;
@@ -75,7 +64,8 @@ const jobs: [name: string, args: Args][] = [
 const results = new Map<string, { text: string; isError: boolean }>();
 before(async () => {
   const queue = [...jobs];
-  await Promise.all(Array.from({ length: 5 }, async () => {
+  // 금감원은 조회가 몰리면 접속을 끊으므로 조금씩 묻는다.
+  await Promise.all(Array.from({ length: 3 }, async () => {
     while (queue.length) {
       const [name, args] = queue.shift()!;
       results.set(name, await tools.get(name)!.call(args));
@@ -90,7 +80,7 @@ test("조회 도구가 모두 실제 자료로 답한다", () => {
     const r = results.get(name);
     if (!r) bad.push(`${name}: 시험하지 않음`);
     else if (r.isError || !/^\| .* \|$/m.test(r.text)) bad.push(`${name}: ${r.text.slice(0, 160)}`);
-    else if (r.text.includes("앞부분만 보여 줍니다")) bad.push(`${name}: 결과가 잘림(${r.text.length}자)`);
+    else if (r.text.includes("결과가 길어 나눠 보여 줍니다") && !tools.get(name)!.inputs.includes("part")) bad.push(`${name}: 결과가 잘렸는데 이어 볼 방법이 없음(${r.text.length}자)`);
   }
   assert.deepEqual(bad, []);
 });
@@ -133,4 +123,44 @@ test("2026년 5월 이후 새 임원 보수 서식을 읽는다", async () => {
   const { text } = await tools.get("opendart_top5_compensation")!.call({ corp_code: "00164779", bsns_year: "2026", reprt_code: "11012" });
   assert.match(text, /\| 당기 \|/);
   assert.match(text, /보수 총액/);
+});
+
+// ── 묶은 도구 10개 ──
+const grouped = loadTools("grouped", KEY);
+const ask = async (name: string, args: object) => {
+  const r = await grouped.get(name)!.call(args as Record<string, unknown>);
+  assert.equal(r.isError, false, r.text);
+  return r.text;
+};
+const won = (s: string) => Number(s.replace(/,/g, ""));
+
+test("회사 이름만 넣으면 최신 보고서에서 여러 항목을 함께 찾는다", async () => {
+  const text = await ask("opendart_report_items", { company: "삼성전자", items: ["주식총수", "감사용역", "최대주주"] });
+  assert.ok(won(row(text, "보통주")!["발행주식의 총수"]) > 5e9);
+  for (const name of ["주식의 총수 현황", "감사용역체결현황", "최대주주 현황"]) assert.ok(text.includes(`## ${name}`), name);
+  assert.match(text, /20\d\d년 \S+보고서 \(20\d\d\.\d\d\), 기준일 20\d\d-\d\d-\d\d, 원문 https/);
+});
+
+test("3월에 결산하는 회사의 사업보고서를 찾는다", async () => {
+  assert.match(await ask("opendart_report_items", { company: "신영증권", items: ["직원"], report: "사업보고서" }), /사업보고서 \(20\d\d\.03\), 기준일 20\d\d-03-31/);
+});
+
+test("여러 회사를 비교한 금액이 한 회사만 조회한 금액과 같다", async () => {
+  const both = await ask("opendart_financial_statements", { company: "삼성전자, 두산밥캣" });
+  const samsung = row(both, "삼성전자")!;
+  assert.equal(won(samsung["자산총계"]), won(samsung["부채총계"]) + won(samsung["자본총계"]));
+  assert.equal(row(both, "두산밥캣")!["통화"], "USD");
+  const all = await ask("opendart_financial_statements", { company: "005930", statements: ["재무상태표"] });
+  assert.equal(Object.values(row(all, "자산총계")!)[1], samsung["자산총계"]);
+});
+
+test("주요사항 목록에서 고른 종류를 자세히 볼 수 있다", async () => {
+  const list = await ask("opendart_major_events", { company: "교보증권" });
+  const key = pairs(list).find(([k, v]) => k === "events" && v !== "-")![1];
+  assert.match(await ask("opendart_major_events", { company: "교보증권", events: [key] }), /\| 항목 \| 내용 \|/);
+});
+
+test("재무지표를 비교하고, 인증키가 되는지 확인한다", async () => {
+  assert.ok(row(await ask("opendart_financial_ratios", { company: "삼성전자, SK하이닉스", category: "안정성" }), "안정성지표"));
+  assert.match(await ask("opendart_status", {}), /인증키: 정상/);
 });

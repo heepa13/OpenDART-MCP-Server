@@ -23,13 +23,14 @@ const NETWORK = {
   network: "금감원 서버에 연결하지 못했습니다.",
   http: "금감원 서버가 오류를 돌려주었습니다.",
   body: "금감원 서버가 자료 대신 안내 화면을 보냈습니다. 점검 중이거나 접속이 몰린 때일 수 있습니다.",
+  amount: "한 번에 물을 수 있는 양을 넘어 나머지는 조회하지 않았습니다. 회사나 항목을 나눠 조회하세요.",
 };
 
 /** 금감원 서버까지 가지 못했거나 제대로 된 답을 받지 못한 경우 */
 export class OpenDartNetworkError extends Error {
   constructor(readonly kind: keyof typeof NETWORK, readonly attempts: number, readonly httpStatus?: number) {
     const detail = [httpStatus && `HTTP ${httpStatus}`, attempts && `${attempts}번 시도`].filter(Boolean).join(", ");
-    super(`[OpenDART] ${NETWORK[kind]} 잠시 뒤 다시 조회하세요.${detail && ` (${detail})`}`);
+    super(`[OpenDART] ${NETWORK[kind]}${kind === "amount" ? "" : " 잠시 뒤 다시 조회하세요."}${detail && ` (${detail})`}`);
     this.name = "OpenDartNetworkError";
   }
 }

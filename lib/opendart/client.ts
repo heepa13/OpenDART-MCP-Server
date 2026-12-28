@@ -10,26 +10,45 @@ const ATTEMPT_MS = 20_000;
 const MIN_ATTEMPT_MS = 5_000;
 const WAITS_MS = [1_000, 2_000];
 
+/**
+ * 금감원은 조회가 몰리면 접속을 끊는다(2026-12-29에 80분 동안 8천 번 가까이, 마지막 2분에 1,200번쯤 묻고 한 시간 가까이 막혔다).
+ * 요청 하나가 함께 묻는 수와 모두 묻는 수를 여기서 센다.
+ */
+const AT_ONCE = 4;
+const MAX_CALLS = 150;
+
 // The connection URL's ?opendart_key= must stay scoped to its own request.
 // A module-level variable outlives the request on a reused (Fluid compute)
 // instance, so one user's key would serve another user's tool calls, and
 // concurrent requests would overwrite each other's key.
-const requestContext = new AsyncLocalStorage<{ apiKey?: string; deadline: number }>();
+interface RequestState {
+  apiKey?: string;
+  from: "url" | "header";
+  deadline: number;
+  calls: number;
+  active: number;
+  waiting: (() => void)[];
+  /** 더 물어도 소용없는 오류. 남은 조회는 묻지 않고 같은 오류로 끝낸다. */
+  stopped?: Error;
+}
+const requestContext = new AsyncLocalStorage<RequestState>();
 
-export function runWithRequestApiKey<T>(apiKey: string | null | undefined, fn: () => T): T {
-  return requestContext.run({ apiKey: apiKey || undefined, deadline: Date.now() + TOTAL_MS }, fn);
+export function runWithRequestApiKey<T>(apiKey: string | null | undefined, fn: () => T, from: "url" | "header" = "url"): T {
+  return requestContext.run({ apiKey: apiKey || undefined, from, deadline: Date.now() + TOTAL_MS, calls: 0, active: 0, waiting: [] }, fn);
 }
 
-export function getRequestApiKey(): string | undefined {
-  return requestContext.getStore()?.apiKey;
+/** 인증키를 어디에서 받았는지. 없으면 undefined */
+export function apiKeySource(): "url" | "header" | "env" | undefined {
+  const store = requestContext.getStore();
+  return store?.apiKey ? store.from : process.env.OPENDART_API_KEY ? "env" : undefined;
 }
 
 export function resolveApiKey(toolParamKey?: string): string {
-  const key = toolParamKey || getRequestApiKey() || process.env.OPENDART_API_KEY;
+  const key = toolParamKey || requestContext.getStore()?.apiKey || process.env.OPENDART_API_KEY;
   if (!key) {
     throw new Error(
-      "[OpenDART] API key required. Get one at https://opendart.fss.or.kr/ and append ?opendart_key=YOUR_KEY to the MCP server URL, or pass api_key to the tool. / " +
-      "API 키가 필요합니다. https://opendart.fss.or.kr/ 에서 발급 후 MCP 서버 URL 끝에 ?opendart_key=발급키 를 붙이거나, 도구의 api_key 인자로 넘기세요."
+      "[OpenDART] 인증키가 없어 조회하지 못했습니다. https://opendart.fss.or.kr 에서 발급받아 커넥터의 요청 머리글 x-api-key 에 넣거나, 서버 주소 끝에 ?opendart_key=발급키 를 붙이세요. " +
+      "인증키를 대화에 적지 마세요. / API key required. Send it in the x-api-key request header or append ?opendart_key=YOUR_KEY to the server URL.",
     );
   }
   return key;
@@ -59,7 +78,8 @@ async function fetchWithRetry(url: URL): Promise<Response> {
     if (response?.ok) return response;
 
     const retryable = !response || response.status === 429 || response.status >= 500;
-    const wait = WAITS_MS[attempt - 1];
+    // 접속을 끊는 것은 조회가 몰렸다는 신호일 수 있어 한 번만 다시 묻는다.
+    const wait = failure === "network" && attempt > 1 ? undefined : WAITS_MS[attempt - 1];
     if (!retryable || wait === undefined || Date.now() + wait + MIN_ATTEMPT_MS > deadline) {
       throw new OpenDartNetworkError(failure, attempt, response?.status);
     }
@@ -67,8 +87,32 @@ async function fetchWithRetry(url: URL): Promise<Response> {
   }
 }
 
+/** 남은 것을 더 물어도 똑같이 실패할 오류인지. 인증키·한도·점검이거나 접속이 끊긴 경우다. */
+const hopeless = (e: unknown) =>
+  (e instanceof OpenDartError && !["100", "101"].includes(e.status)) || (e instanceof OpenDartNetworkError && ["network", "http", "amount"].includes(e.kind));
+
 /** 자료가 있으면(000) 그대로, 없으면(013) 없다는 응답을 돌려주고, 나머지는 오류로 던진다. */
 export async function getJson(endpoint: string, params: Record<string, string | undefined>, apiKey: string): Promise<DartResponse> {
+  const state = requestContext.getStore();
+  if (!state) return ask(endpoint, params, apiKey);
+  if (state.active >= AT_ONCE) await new Promise<void>((go) => state.waiting.push(go));
+  else state.active++;
+  try {
+    if (state.stopped) throw state.stopped;
+    if (++state.calls > MAX_CALLS) throw new OpenDartNetworkError("amount", 0);
+    return await ask(endpoint, params, apiKey);
+  } catch (e) {
+    if (hopeless(e)) state.stopped ??= e as Error;
+    throw e;
+  } finally {
+    // 기다리는 것이 있으면 자리를 그대로 넘긴다.
+    const next = state.waiting.shift();
+    if (next) next();
+    else state.active--;
+  }
+}
+
+async function ask(endpoint: string, params: Record<string, string | undefined>, apiKey: string): Promise<DartResponse> {
   const url = new URL(`${BASE_URL}/${endpoint}.json`);
   url.searchParams.set("crtfc_key", apiKey);
   for (const [key, value] of Object.entries(params)) if (value) url.searchParams.set(key, value);

@@ -98,12 +98,13 @@ test("재무지표 비교: 어느 회사의 값인지 회사 이름으로 구분
   assert.deepEqual(row(text, "수익성지표", "순이익률"), { "분류": "수익성지표", "지표": "순이익률", "삼성전자": "13.2", "SK하이닉스": "41.9" });
 });
 
-test("표준계정 목록은 수백 줄이어도 끝까지 보여 준다", async () => {
+test("표준계정 목록은 수백 줄이어도 나눠서 끝까지 볼 수 있다", async () => {
   const one = (i: number) => ({ sj_div: "BS1", bsns_de: "20180701", account_id: `dart_AllowanceForDoubtfulAcccountShortTermTradeReceivable${i}`, account_nm: "x", label_kor: "대손충당금", label_eng: "y", data_tp: "(X)", ifrs_ref: "K-IFRS 1001 문단 54 (8),K-IFRS 1001 문단 78 (2)" });
   fakeDart(() => ok(Array.from({ length: 519 }, (_, i) => one(i))));
-  const { text } = await tools.get("opendart_xbrl_taxonomy")!.call({ sj_div: "BS1" });
-  assert.match(text, /기준일 2018-07-01/);
-  assert.ok(text.includes("TradeReceivable518 "), `${text.length}자에서 잘림`);
+  const part = async (n: number) => (await tools.get("opendart_xbrl_taxonomy")!.call({ sj_div: "BS1", part: n })).text;
+  const both = (await part(1)) + (await part(2));
+  assert.match(both, /기준일 2018-07-01/);
+  for (let i = 0; i < 519; i++) assert.ok(both.includes(`TradeReceivable${i} `), `${i}번째 줄이 빠짐`);
 });
 
 test("분기 자본변동표의 합계 줄은 금감원이 3개월 금액을 보내므로 손익계산서의 누적으로 맞춘다", async () => {
@@ -176,4 +177,11 @@ test("다중회사 결과가 나뉘어도 숫자마다 어느 회사의 어느 �
     }
   }
   assert.equal(rows, list.length);
+});
+
+test("재무제표의 계정을 매출액부터 읽기 좋은 순서로 보여 준다", async () => {
+  const l = (account_nm: string, account_id: string) => line("IS", "손익계산서", account_nm, { thstrm_amount: "1" }, { account_id });
+  fakeDart(() => ok([l("영업이익", "dart_OperatingIncomeLoss"), l("매출원가", "ifrs-full_CostOfSales"), l("당기순이익", "ifrs-full_ProfitLoss"), l("매출액", "ifrs-full_Revenue")]));
+  const { text } = await call("opendart_full_financial_statement", { ...fy, fs_div: "CFS" });
+  assert.deepEqual([...text.matchAll(/^\| (\S+) \| 1 \|/gm)].map((m) => m[1]), ["매출액", "매출원가", "영업이익", "당기순이익"]);
 });

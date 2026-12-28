@@ -1,6 +1,7 @@
 /** 정기보고서, 주요사항보고서, 증권신고서, 지분공시 도구가 값을 제대로 보여 주는지 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { clip } from "@/lib/opendart/render";
 import { fakeDart, loadTools, none, ok, pairs, row } from "./helpers";
 
 const tools = loadTools();
@@ -143,7 +144,7 @@ test("지분공시: 기간을 주면 그 기간만 보여 준다", async () => {
   const { text } = await call("opendart_major_stockholding", { bgn_de: "20260201", end_de: "20260228" });
   assert.deepEqual(pairs(text).filter(([k]) => k === "대표보고자").map(([, v]) => v), ["보고자40"]);
   const none_ = await call("opendart_major_stockholding", { bgn_de: "20300101" });
-  assert.match(none_.text, /기간 안에는 없습니다/);
+  assert.match(none_.text, /기간의 것은 없습니다/);
 });
 
 test("공시 검색: 제출인과 정정 여부를 보여 준다", async () => {
@@ -209,4 +210,15 @@ test("증권신고서: 묶음 제목이 명세와 달라져도 항목에 맞는 
   fakeDart(() => ({ status: "000", message: "정상", group: [g("환매청구권(이름 바뀜)", { ...head, grtrs: "시장조성", exavivr: "일반청약자", grtcnt: "10", exprc: "5,400" })] }));
   const { text } = await call("opendart_equity_securities_reg", period);
   assert.equal(row(text, "시장조성")!["행사가격"], "5,400");
+});
+
+test("표 머리 바로 다음에서 나뉘어도 칸 이름을 잃지 않는다", () => {
+  // 나뉘는 자리가 구분선에 걸리도록 앞 글의 길이를 한 글자씩 바꿔 본다
+  for (let pad = 39_900; pad < 40_010; pad++) {
+    const text = `## 제목\n출처 한 줄\n둘째 줄\n\n${"가".repeat(pad)}\n\n| 계정 | 당기 | 전기 |\n| --- | --- | --- |\n| 자산 | 1 | 2 |`;
+    const second = clip(text, 2);
+    if (!second.includes("| 자산 |")) continue;
+    assert.match(second, /\| 계정 \| 당기 \| 전기 \|\n\| --- \| --- \| --- \|\n\| 자산/, `${pad}`);
+    assert.ok(second.startsWith("## 제목\n출처 한 줄\n둘째 줄"), "제목 아래 줄을 모두 다시 적는다");
+  }
 });
