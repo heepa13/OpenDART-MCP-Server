@@ -1,4 +1,4 @@
-/** 묶은 도구 10개: 회사 이름만으로 최신 보고서를 찾고, 여러 항목과 여러 회사를 한 번에 조회한다. */
+/** 묶은 도구 11개: 회사 이름만으로 최신 보고서를 찾고, 여러 항목과 여러 회사를 한 번에 조회한다. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spec } from "@/lib/opendart/spec";
@@ -346,7 +346,7 @@ function full(endpoint: string): object {
   return ok([sample(api.fields)], { total_count: 1, total_page: 1 });
 }
 
-test("새 도구 10개로 금감원의 JSON API 82개를 모두 부를 수 있고, 필수 인자를 빠뜨리지 않는다", async () => {
+test("새 도구로 금감원의 JSON API 82개를 모두 부를 수 있고, 필수 인자를 빠뜨리지 않는다", async () => {
   const used = new Set<string>(), bad = new Set<string>();
   for (const answer of [full, () => none]) for (const [name, args] of EVERY()) {
     const calls = fakeDart(answer as (e: string) => object);
@@ -374,8 +374,8 @@ test("새 도구도 받은 항목을 금감원이 정한 이름으로 빠짐없�
   assert.deepEqual([...bad], []);
 });
 
-test("도구는 10개이고, 설명을 모두 합쳐도 짧다", () => {
-  assert.equal(tools.size, 10);
+test("도구는 11개이고, 설명을 모두 합쳐도 짧다", () => {
+  assert.equal(tools.size, 11);
   assert.ok(ALL_ITEMS());
   const size = [...tools.values()].reduce((n, t) => n + JSON.stringify(t.definition).length, 0);
   assert.ok(size < 15_000, `${size}자`);

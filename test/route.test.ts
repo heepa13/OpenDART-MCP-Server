@@ -22,7 +22,7 @@ test("지금 쓰는 커넥터(2025년 규격)가 연결하고 도구 목록을 �
   assert.notEqual(init.body.result.capabilities.tools.listChanged, true, "바뀌지 않는 도구 목록을 구독하게 하지 않는다");
   const { body } = await rpc("tools/list", {}, { headers: { "mcp-protocol-version": "2025-11-25" } });
   const names = body.result.tools.map((t: { name: string }) => t.name);
-  assert.equal(names.length, 10);
+  assert.equal(names.length, 11);
   assert.ok(names.includes("opendart_search_company") && names.includes("opendart_status"));
   for (const t of body.result.tools) assert.equal(t.inputSchema.type, "object", t.name);
 });

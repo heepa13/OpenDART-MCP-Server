@@ -9,6 +9,7 @@ import { registerXbrlTaxonomy } from "../financial";
 import { toolInput } from "../shared";
 import { registerSearchCompany } from "../workflows";
 import { registerCompany } from "./company";
+import { registerDocument } from "./document";
 import { registerEvents } from "./events";
 import { registerReportItems } from "./items";
 import { registerStatements } from "./statements";
@@ -24,6 +25,7 @@ export const INSTRUCTIONS = `한국 금융감독원 전자공시(DART, OpenDART)
 - 연도를 말하지 않은 질문이면 year 와 report 를 비운다. 가장 최근에 낸 보고서를 본다. 한 해 전체의 수치(연간 매출, 배당, 보수, 감사보수)를 물을 때만 report 를 사업보고서로 정한다.
 - year 는 보고서 이름에 적힌 해다. '2025년 사업보고서' 는 2025이고, 제출한 해가 아니므로 1을 빼지 않는다.
 - 여러 항목이나 여러 회사는 한 번에 넣는다. 결과가 나뉘어 오면 part 로 이어 보고, 앞부분만 보고 합계나 건수를 말하지 않는다.
+- 항목 조회로 나오지 않는 본문(공모가 산정, 비교회사 선정 사유, 사업의 내용, 위험요소, 주석)은 opendart_search_disclosure 로 접수번호를 찾아 opendart_read_document 로 읽는다.
 
 답할 때 지킬 것
 - 어느 보고서의 값인지와 연결·별도를 밝히고, 결과에 있는 DART 원문 주소를 붙인다.
@@ -69,7 +71,7 @@ function registerStatus(server: McpServer) {
   });
 }
 
-/** 기본으로 보여 주는 도구 10개 */
+/** 기본으로 보여 주는 도구 11개 */
 export function registerTools(server: McpServer) {
   registerSearchCompany(server, {
     title: "회사 찾기",
@@ -80,6 +82,7 @@ export function registerTools(server: McpServer) {
   registerStatements(server);
   registerReportItems(server);
   registerEvents(server);
+  registerDocument(server);
   registerXbrlTaxonomy(server, true);
   registerStatus(server);
 }

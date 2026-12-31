@@ -19,6 +19,7 @@
 | 유상증자, 전환사채, 합병, 소송 등 | `opendart_major_events` | `events`. 비우면 낸 공시 목록 |
 | 5% 대량보유, 임원·주요주주 소유 | `opendart_major_events` | `events`: 대량보유, 임원주요주주소유 |
 | 공모 조건, 인수인, 자금 사용 목적 | `opendart_securities_registration` | `types`는 비워도 됨 |
+| 공시 본문(공모가 산정, 비교회사 선정 사유, 사업의 내용, 주석) | `opendart_read_document` | `rcept_no`만 넣으면 목차. `find`로 낱말을 찾고 `section`, `part`로 읽음 |
 | 비상장사의 감사보고서 찾기 | `opendart_search_disclosure` | `type`: 외부감사 |
 | 대표자, 결산월, 보고서를 내는 회사인지 | `opendart_get_company_info` | `company` |
 | 이름이 분명하지 않은 회사 | `opendart_search_company` | `query` |

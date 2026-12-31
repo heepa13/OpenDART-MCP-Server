@@ -8,6 +8,8 @@ const BASE_URL = "https://opendart.fss.or.kr/api";
 const TOTAL_MS = 50_000;
 const ATTEMPT_MS = 20_000;
 const MIN_ATTEMPT_MS = 5_000;
+/** 공시 원문은 압축해도 몇 MB 라 받는 데 오래 걸린다. */
+const FILE_ATTEMPT_MS = 40_000;
 const WAITS_MS = [1_000, 2_000];
 
 /**
@@ -63,7 +65,7 @@ export interface DartResponse {
   [key: string]: unknown;
 }
 
-async function fetchWithRetry(url: URL): Promise<Response> {
+async function fetchWithRetry(url: URL, attemptMs = ATTEMPT_MS): Promise<Response> {
   const deadline = requestContext.getStore()?.deadline ?? Date.now() + TOTAL_MS;
   for (let attempt = 1; ; attempt++) {
     const left = deadline - Date.now();
@@ -71,7 +73,7 @@ async function fetchWithRetry(url: URL): Promise<Response> {
     let failure: "timeout" | "network" | "http" = "http";
     let response: Response | undefined;
     try {
-      response = await fetch(url, { signal: AbortSignal.timeout(Math.min(ATTEMPT_MS, left)) });
+      response = await fetch(url, { signal: AbortSignal.timeout(Math.min(attemptMs, left)) });
     } catch (e) {
       failure = e instanceof DOMException ? "timeout" : "network";
     }
@@ -91,16 +93,16 @@ async function fetchWithRetry(url: URL): Promise<Response> {
 const hopeless = (e: unknown) =>
   (e instanceof OpenDartError && !["100", "101"].includes(e.status)) || (e instanceof OpenDartNetworkError && ["network", "http", "amount"].includes(e.kind));
 
-/** 자료가 있으면(000) 그대로, 없으면(013) 없다는 응답을 돌려주고, 나머지는 오류로 던진다. */
-export async function getJson(endpoint: string, params: Record<string, string | undefined>, apiKey: string): Promise<DartResponse> {
+/** 요청 하나가 함께 묻는 수와 모두 묻는 수를 지키며 조회한다. */
+async function limited<T>(run: () => Promise<T>): Promise<T> {
   const state = requestContext.getStore();
-  if (!state) return ask(endpoint, params, apiKey);
+  if (!state) return run();
   if (state.active >= AT_ONCE) await new Promise<void>((go) => state.waiting.push(go));
   else state.active++;
   try {
     if (state.stopped) throw state.stopped;
     if (++state.calls > MAX_CALLS) throw new OpenDartNetworkError("amount", 0);
-    return await ask(endpoint, params, apiKey);
+    return await run();
   } catch (e) {
     if (hopeless(e)) state.stopped ??= e as Error;
     throw e;
@@ -112,12 +114,33 @@ export async function getJson(endpoint: string, params: Record<string, string | 
   }
 }
 
-async function ask(endpoint: string, params: Record<string, string | undefined>, apiKey: string): Promise<DartResponse> {
-  const url = new URL(`${BASE_URL}/${endpoint}.json`);
+/** 자료가 있으면(000) 그대로, 없으면(013) 없다는 응답을 돌려주고, 나머지는 오류로 던진다. */
+export const getJson = (endpoint: string, params: Record<string, string | undefined>, apiKey: string): Promise<DartResponse> =>
+  limited(() => ask(endpoint, params, apiKey));
+
+/** 파일로만 주는 API(공시 원문)에서 압축 파일을 받는다. 자료가 없거나 키가 틀리면 금감원은 압축 파일 대신 상태 코드가 든 XML 을 보낸다. */
+export const getZip = (endpoint: string, params: Record<string, string | undefined>, apiKey: string): Promise<Uint8Array> =>
+  limited(async () => {
+    const response = await fetchWithRetry(addressOf(`${endpoint}.xml`, params, apiKey), FILE_ATTEMPT_MS);
+    const bytes = new Uint8Array(await response.arrayBuffer().catch((e) => {
+      throw new OpenDartNetworkError(e instanceof DOMException ? "timeout" : "network", 1);
+    }));
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b) return bytes; // "PK"
+    const text = new TextDecoder().decode(bytes.subarray(0, 2_000));
+    const status = text.match(/<status>\s*(\d{3})\s*<\/status>/)?.[1];
+    if (!status) throw new OpenDartNetworkError("body", 1);
+    throw new OpenDartError(status, text.match(/<message>([^<]*)<\/message>/)?.[1], endpoint);
+  });
+
+function addressOf(file: string, params: Record<string, string | undefined>, apiKey: string): URL {
+  const url = new URL(`${BASE_URL}/${file}`);
   url.searchParams.set("crtfc_key", apiKey);
   for (const [key, value] of Object.entries(params)) if (value) url.searchParams.set(key, value);
+  return url;
+}
 
-  const response = await fetchWithRetry(url);
+async function ask(endpoint: string, params: Record<string, string | undefined>, apiKey: string): Promise<DartResponse> {
+  const response = await fetchWithRetry(addressOf(`${endpoint}.json`, params, apiKey));
   const data = (await response.json().catch((e) => {
     throw new OpenDartNetworkError(e instanceof DOMException ? "timeout" : "body", 1);
   })) as DartResponse;

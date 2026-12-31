@@ -71,9 +71,12 @@ const MAX_CHARS = 40_000;
  * 줄 단위로 나눈다. 나뉜 부분마다 그 줄이 속한 제목(회사, 재무제표)과 바로 아래 출처 줄들, 표 머리를 다시 적는다.
  * 빠뜨리면 여러 회사의 숫자를 다른 회사에 짝지을 수 있다.
  */
-function split(text: string): string[] {
-  const lines = text.split("\n");
+const split = (text: string) => splitLines(text.split("\n"), MAX_CHARS).map((p) => p.text);
+
+/** from 은 그 부분이 몇 번째 줄부터인지. 찾은 줄이 어느 부분에 있는지 알려 줄 때 쓴다. */
+export function splitLines(lines: string[], max: number): { from: number; text: string }[] {
   const parts: string[][] = [[]];
+  const from = [0];
   let size = 0;
   let headings: { level: number; lines: string[] }[] = [];
   let tableStart = -1;
@@ -82,10 +85,11 @@ function split(text: string): string[] {
     if (level) headings = headings.filter((h) => h.level < level);
     if (!line.startsWith("|")) tableStart = -1;
     else if (tableStart < 0) tableStart = i;
-    if (size + line.length > MAX_CHARS) {
+    if (size + line.length > max && i > from.at(-1)!) {
       const tableHead = tableStart >= 0 ? lines.slice(tableStart, Math.min(i, tableStart + 2)) : [];
       const repeated = [...headings.flatMap((h) => [...h.lines, ""]), ...tableHead];
       parts.push(repeated);
+      from.push(i);
       size = repeated.join("\n").length;
     }
     if (level) {
@@ -96,7 +100,7 @@ function split(text: string): string[] {
     parts.at(-1)!.push(line);
     size += line.length + 1;
   });
-  return parts.map((p) => p.join("\n"));
+  return parts.map((p, i) => ({ from: from[i], text: p.join("\n") }));
 }
 
 /** 결과가 길면 part 번째 부분만 준다. part 를 받지 않는 도구는 기간을 좁히라고 안내한다. */

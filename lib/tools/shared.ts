@@ -36,12 +36,13 @@ export function toolInput<S extends z.ZodRawShape>(shape: S) {
 /**
  * 조회 도구 하나를 등록한다. 인증키 찾기, 분량 줄이기, 오류 안내를 여기서 한 번에 처리한다.
  * run 은 보여 줄 글을 돌려준다. 줄 수를 미리 알 수 없는 도구는 paged 로 나눠 볼 수 있게 한다.
+ * ownPages 는 도구가 part 를 직접 받아 필요한 부분만 만든다.
  * keyless 는 인증키 인자를 받지 않는다. 대화에 키를 적게 하지 않으려는 것이다.
  */
 export function registerQuery<S extends z.ZodRawShape>(
   server: McpServer,
   name: string,
-  config: { title: string; description: string; input: S; paged?: boolean; keyless?: boolean },
+  config: { title: string; description: string; input: S; paged?: boolean; ownPages?: boolean; keyless?: boolean },
   run: (args: z.infer<z.ZodObject<S>>, apiKey: string) => Promise<string>,
 ) {
   server.registerTool(
@@ -55,8 +56,8 @@ export function registerQuery<S extends z.ZodRawShape>(
     async (args) => {
       const { api_key, part: at, ...rest } = args as Record<string, unknown> & { api_key?: string; part?: number };
       try {
-        const text = await run(rest as z.infer<z.ZodObject<S>>, resolveApiKey(api_key));
-        return { content: [{ type: "text" as const, text: clip(text, at) }] };
+        const text = await run((config.ownPages ? { ...rest, part: at } : rest) as z.infer<z.ZodObject<S>>, resolveApiKey(api_key));
+        return { content: [{ type: "text" as const, text: config.ownPages ? text : clip(text, at) }] };
       } catch (e) {
         return { content: [{ type: "text" as const, text: formatApiError(e) }], isError: true };
       }
