@@ -1,5 +1,6 @@
-import { unzipSync } from "fflate";
-import { getZip } from "./client";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { getZip, onNetlify } from "./client";
+import { fetchThroughStore } from "./filing-store";
 import { cell, table } from "./render";
 
 /**
@@ -226,20 +227,40 @@ function textOf(bytes: Uint8Array): string {
 
 const MAX_BYTES = 80_000_000;
 
-/** 압축 파일에 든 문서를 하나로 잇는다. 본문(접수번호.xml)을 앞에 두고 첨부 문서는 한 단계 아래에 둔다. */
-export function readZip(zip: Uint8Array, rcept_no: string): DartDocument {
+/** 줄인 압축 파일에 읽지 못한 파일의 이름을 적어 두는 자리 */
+const UNREAD = "_unread.json";
+
+/** 압축 파일에서 글이 든 문서만 꺼낸다. 그림과 PDF 는 이름만 남긴다. */
+function textFiles(zip: Uint8Array): { files: Record<string, Uint8Array>; unread: string[] } {
   let total = 0;
   const unread: string[] = [];
-  const files = Object.entries(unzipSync(zip, {
+  const files = unzipSync(zip, {
     filter: (f) => {
-      if (!/\.(xml|html?|txt)$/i.test(f.name)) {
+      if (f.name !== UNREAD && !/\.(xml|html?|txt)$/i.test(f.name)) {
         if (!f.name.endsWith("/")) unread.push(f.name);
         return false;
       }
       if ((total += f.originalSize) > MAX_BYTES) throw new Error("[OpenDART] 원문 파일이 너무 커서 이 서버에서는 열지 못합니다. DART 화면에서 확인하세요.");
       return true;
     },
-  }));
+  });
+  if (files[UNREAD]) {
+    unread.push(...(JSON.parse(strFromU8(files[UNREAD])) as string[]));
+    delete files[UNREAD];
+  }
+  return { files, unread };
+}
+
+/** 그림을 뺀 작은 압축 파일로 다시 만든다. 보관해 두고 되풀이해 읽을 때 쓴다. */
+export function slimZip(zip: Uint8Array): Uint8Array {
+  const { files, unread } = textFiles(zip);
+  return zipSync({ ...files, [UNREAD]: strToU8(JSON.stringify(unread)) });
+}
+
+/** 압축 파일에 든 문서를 하나로 잇는다. 본문(접수번호.xml)을 앞에 두고 첨부 문서는 한 단계 아래에 둔다. */
+export function readZip(zip: Uint8Array, rcept_no: string): DartDocument {
+  const { files: found, unread } = textFiles(zip);
+  const files = Object.entries(found);
   const rank = (name: string) => (name.split("/").at(-1)!.startsWith(`${rcept_no}.`) ? 0 : 1);
   files.sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
   const docs = files.map(([, bytes]) => parseDocument(textOf(bytes))).filter((d) => d.lines.length);
@@ -272,7 +293,9 @@ const kept = new Map<string, DartDocument>();
 export async function getDocument(rcept_no: string, apiKey: string): Promise<DartDocument> {
   const had = kept.get(rcept_no);
   if (had) return had;
-  const doc = readZip(await getZip("document", { rcept_no }, apiKey), rcept_no);
+  // 증권신고서는 받는 데 30초가 넘어 Netlify 에서는 함수가 먼저 끊긴다. 시간 제한이 긴 함수가 받아 두게 한다.
+  const zip = onNetlify() ? await fetchThroughStore(rcept_no, apiKey) : await getZip("document", { rcept_no }, apiKey);
+  const doc = readZip(zip, rcept_no);
   kept.set(rcept_no, doc);
   if (kept.size > KEEP) kept.delete(kept.keys().next().value!);
   return doc;

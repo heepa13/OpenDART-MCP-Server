@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { getDocument, type DartDocument, type Section } from "@/lib/opendart/document";
 import { OpenDartError } from "@/lib/opendart/errors";
+import { FilingPending } from "@/lib/opendart/filing-store";
 import { tryEach } from "@/lib/opendart/parallel";
 import { cell, receiptDate, splitLines, table, viewerUrl } from "@/lib/opendart/render";
 import { registerQuery } from "../shared";
@@ -90,7 +91,8 @@ export function registerDocument(server: McpServer) {
     title: "공시 원문 읽기",
     description:
       "공시 하나의 원문(본문과 함께 받은 첨부 문서)을 읽는다. 증권신고서의 공모가 산정과 비교회사 선정 사유, 인수인의 의견, 위험요소, 사업의 내용, 재무제표 주석처럼 항목 조회로 나오지 않는 글과 표를 볼 때 쓴다. " +
-      "rcept_no 만 넣으면 목차, find 를 넣으면 낱말이 든 곳, section 을 넣으면 그 항목의 본문을 준다. 접수번호는 opendart_search_disclosure 에 있다",
+      "rcept_no 만 넣으면 목차, find 를 넣으면 낱말이 든 곳, section 을 넣으면 그 항목의 본문을 준다. 접수번호는 opendart_search_disclosure 에 있다. " +
+      "[발행조건확정] 증권신고서는 바뀐 곳만 담은 경우가 있으니 전체 본문은 바로 앞의 [기재정정] 증권신고서에서 본다",
     input: {
       rcept_no: z.coerce.string().describe("접수번호 14자리(20260811000060). rcpNo 가 든 DART 주소도 된다. find 를 넣을 때는 쉼표로 5건까지 이어 함께 찾는다"),
       section: z.coerce.string().min(1).optional().describe("목차 번호(12) 또는 제목의 일부(인수인의 의견)"),
@@ -111,6 +113,7 @@ export function registerDocument(server: McpServer) {
           return `## 공시 원문\n${headOf(doc, no)}\n\n${search(doc, find, undefined, part, HITS_EACH)}`;
         } catch (e) {
           // 원문이 없는 공시 하나 때문에 나머지를 버리지 않는다. 인증키나 한도 문제면 모두 멈춘다.
+          if (e instanceof FilingPending) return `## 공시 원문\n${e.message}`;
           if (e instanceof OpenDartError && ["013", "014"].includes(e.status)) return `## 공시 원문\n접수번호 ${no}: ${e.message}`;
           throw e;
         }
@@ -118,7 +121,11 @@ export function registerDocument(server: McpServer) {
       return joinParts(outcomes.map((o) => o.result ?? `## 공시 원문\n접수번호 ${o.item}: 읽지 못했습니다. ${o.failed}`));
     }
     const rcept_no = numbers[0]!;
-    const doc = await getDocument(rcept_no, apiKey);
+    const doc = await getDocument(rcept_no, apiKey).catch((e) => {
+      if (e instanceof FilingPending) return e;
+      throw e;
+    });
+    if (doc instanceof FilingPending) return doc.message; // 실패가 아니라 기다리면 되는 일이다
     const head = `## 공시 원문\n${headOf(doc, rcept_no)}`;
 
     const picked = section ? pickSections(doc, section) : [];

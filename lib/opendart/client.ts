@@ -4,8 +4,14 @@ import type { Row } from "./render";
 
 const BASE_URL = "https://opendart.fss.or.kr/api";
 
-/** 서버 함수는 60초에 끊긴다. 안내까지 마칠 수 있게 요청 하나가 쓸 시간을 정하고, 여러 번 조회해도 그 안에서 나눠 쓴다. */
-const TOTAL_MS = 50_000;
+/** Netlify 에서 돌고 있는지. 함수에서 읽을 수 있는 환경변수로 가린다. */
+export const onNetlify = () => Boolean(process.env.SITE_ID && process.env.URL);
+
+/**
+ * 서버 함수는 Vercel 에서 60초, Netlify 에서 30초에 끊긴다(2026-12-31에 Netlify 기록에서 30,000ms 로 확인).
+ * 안내까지 마칠 수 있게 요청 하나가 쓸 시간을 정하고, 여러 번 조회해도 그 안에서 나눠 쓴다.
+ */
+const totalMs = () => (onNetlify() ? 24_000 : 50_000);
 const ATTEMPT_MS = 20_000;
 const MIN_ATTEMPT_MS = 5_000;
 /** 공시 원문은 압축해도 몇 MB 라 받는 데 오래 걸린다. */
@@ -35,9 +41,12 @@ interface RequestState {
 }
 const requestContext = new AsyncLocalStorage<RequestState>();
 
-export function runWithRequestApiKey<T>(apiKey: string | null | undefined, fn: () => T, from: "url" | "header" = "url"): T {
-  return requestContext.run({ apiKey: apiKey || undefined, from, deadline: Date.now() + TOTAL_MS, calls: 0, active: 0, waiting: [] }, fn);
+export function runWithRequestApiKey<T>(apiKey: string | null | undefined, fn: () => T, from: "url" | "header" = "url", total = totalMs()): T {
+  return requestContext.run({ apiKey: apiKey || undefined, from, deadline: Date.now() + total, calls: 0, active: 0, waiting: [] }, fn);
 }
+
+/** 이 요청에 남은 시간 */
+export const timeLeft = () => (requestContext.getStore()?.deadline ?? Date.now() + totalMs()) - Date.now();
 
 /** 인증키를 어디에서 받았는지. 없으면 undefined */
 export function apiKeySource(): "url" | "header" | "env" | undefined {
@@ -66,7 +75,7 @@ export interface DartResponse {
 }
 
 async function fetchWithRetry(url: URL, attemptMs = ATTEMPT_MS): Promise<Response> {
-  const deadline = requestContext.getStore()?.deadline ?? Date.now() + TOTAL_MS;
+  const deadline = requestContext.getStore()?.deadline ?? Date.now() + totalMs();
   for (let attempt = 1; ; attempt++) {
     const left = deadline - Date.now();
     if (left < MIN_ATTEMPT_MS) throw new OpenDartNetworkError("timeout", attempt - 1);
@@ -119,9 +128,10 @@ export const getJson = (endpoint: string, params: Record<string, string | undefi
   limited(() => ask(endpoint, params, apiKey));
 
 /** 파일로만 주는 API(공시 원문)에서 압축 파일을 받는다. 자료가 없거나 키가 틀리면 금감원은 압축 파일 대신 상태 코드가 든 XML 을 보낸다. */
-export const getZip = (endpoint: string, params: Record<string, string | undefined>, apiKey: string): Promise<Uint8Array> =>
+export const getZip = (endpoint: string, params: Record<string, string | undefined>, apiKey: string, { attemptMs = FILE_ATTEMPT_MS, onStart = () => {} } = {}): Promise<Uint8Array> =>
   limited(async () => {
-    const response = await fetchWithRetry(addressOf(`${endpoint}.xml`, params, apiKey), FILE_ATTEMPT_MS);
+    const response = await fetchWithRetry(addressOf(`${endpoint}.xml`, params, apiKey), attemptMs);
+    onStart();
     const bytes = new Uint8Array(await response.arrayBuffer().catch((e) => {
       throw new OpenDartNetworkError(e instanceof DOMException ? "timeout" : "network", 1);
     }));
