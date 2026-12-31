@@ -374,8 +374,8 @@ test("새 도구도 받은 항목을 금감원이 정한 이름으로 빠짐없�
   assert.deepEqual([...bad], []);
 });
 
-test("도구는 12개이고, 설명을 모두 합쳐도 짧다", () => {
-  assert.equal(tools.size, 12);
+test("도구는 13개이고, 설명을 모두 합쳐도 짧다", () => {
+  assert.equal(tools.size, 13);
   assert.ok(ALL_ITEMS());
   const size = [...tools.values()].reduce((n, t) => n + JSON.stringify(t.definition).length, 0);
   assert.ok(size < 15_000, `${size}자`);

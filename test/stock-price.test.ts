@@ -1,7 +1,8 @@
 /** 국내 주가: 금융위원회_주식시세정보(공공데이터포털)를 흉내 내어 시험한다. 숫자는 지어낸 것이다. */
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { maybeUnpublished, stockKey } from "@/lib/stock-price/client";
+import { portalKey } from "@/lib/data-go-kr/client";
+import { maybeUnpublished } from "@/lib/stock-price/client";
 import { loadTools, row } from "./helpers";
 
 const KEY = "secret+key/for==test";
@@ -125,7 +126,7 @@ test("인증키가 없으면 넣는 곳을 알려 주고 묻지 않는다", asyn
 
 test("주소용으로 바뀐 인증키를 넣어도 두 번 바꾸지 않는다", () => {
   process.env.DATA_GO_KR_KEY = ` ${encodeURIComponent(KEY)} `;
-  assert.equal(stockKey(), KEY);
+  assert.equal(portalKey(), KEY);
 });
 
 test("포털이 거절한 까닭을 풀어 주고, 인증키는 보여 주지 않는다", async () => {
