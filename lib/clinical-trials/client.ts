@@ -41,6 +41,43 @@ export async function all(dataset: Dataset, params: Record<string, string>, max:
   return rows;
 }
 
+/** 덧붙여 찾는 말은 짧아서 엉뚱한 것이 많이 걸릴 수 있다. 이보다 많으면 받지 않는다. */
+const MAX_WIDER = 300;
+
+/** 표기만 다른 것을 덧붙여 찾는다. 원래 말로 찾은 결과를 막지 않도록, 너무 많거나 실패하면 멈추지 않고 undefined 를 준다. */
+export async function wider(dataset: Dataset, params: Record<string, string>): Promise<Row[] | undefined> {
+  try { return await all(dataset, params, MAX_WIDER); } catch (e) {
+    if (e instanceof PortalError) return undefined;
+    throw e;
+  }
+}
+
+/** 법인 표시, 띄어쓰기, 하이픈, 대소문자만 다른 것은 같은 낱말로 본다. */
+export const plain = (v: unknown) => String(v ?? "").normalize("NFKC").toLowerCase().replace(/주식회사|\(주\)/g, "").replace(/[\s\-‐-―−_.,()[\]/·]+/g, "");
+
+/**
+ * 포털은 적은 글자가 그대로 든 것만 찾고 띄어쓰기, 하이픈, 대소문자를 가린다. 그래서 다르게 적힐 만한 표기와 앞부분으로도 찾는다.
+ * 앞부분으로 찾은 것에는 다른 이름이 섞이므로 받은 뒤 plain 으로 다시 거른다.
+ */
+export function spellings(word: string): string[] {
+  const whole = plain(word);
+  const latin = whole.match(/^[a-z]+/)?.[0] ?? "";
+  const hangul = whole.match(/[가-힣]+/)?.[0] ?? "";
+  const found = [whole.toUpperCase(), word.toUpperCase()];
+  if (!latin) found.push(hangul.slice(0, 3)); // 에이비엘바이오 -> 에이비 -> '에이비엘 바이오'
+  else if (hangul) found.push(hangul); // SK바이오팜 -> 바이오팜 -> 'SK 바이오팜'
+  else if (/\d/.test(whole)) {
+    const apart = /[\s-]/.test(word.trim());
+    found.push(word.trim().replace(/[\s-]+/g, "-").toUpperCase()); // alt bb4 -> ALT-BB4
+    if (latin.length <= 3) found.push(`${latin}-${whole.slice(latin.length)}`.toUpperCase()); // GI101 -> GI-101
+    if (!apart && latin.length > 3) found.push(latin.slice(0, 3).toUpperCase()); // ALTBB4 -> ALT -> ALT-BB4
+  } else {
+    const first = word.trim().split(/[\s-]+/)[0];
+    if (first.length >= 3) found.push(first.toUpperCase(), first[0].toUpperCase() + first.slice(1).toLowerCase(), first.toLowerCase());
+  }
+  return [...new Set(found)].filter((s) => s.length >= 2 && s !== word);
+}
+
 export const countAll = async (dataset: Dataset) => (await askPortal(dataset, { numOfRows: "1", pageNo: "1" })).total;
 
 /** 날짜는 '2019-01-02 00:00:00', '20190102' 처럼 여러 모양으로 온다. 앞의 여덟 숫자만 YYYYMMDD 로 쓴다. */

@@ -1,7 +1,7 @@
 /** 국내 임상시험: 식약처 자료 두 가지(공공데이터포털)를 흉내 내어 시험한다. 회사와 시험은 지어낸 것이다. */
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { dayOf, mergeTrials } from "@/lib/clinical-trials/client";
+import { dayOf, mergeTrials, plain, spellings } from "@/lib/clinical-trials/client";
 import { loadTools, row } from "./helpers";
 
 const KEY = "secret+key/for==test";
@@ -72,7 +72,7 @@ test("여러 쪽이면 모두 받고, 너무 많거나 덜 받으면 전부인 �
   const many = (n: number) => Array.from({ length: n }, (_, i) => detail(String(i + 1)));
   portal({ detail: many(250) });
   assert.match((await call({ company: "가나바이오" })).text, /국내 임상시험 250건/);
-  assert.equal(asked.length, 3);
+  assert.equal(asked.filter((u) => u.searchParams.get("orgn_dev_bssh_nm") === "가나바이오").length, 3);
   portal({ detail: many(45), cap: 10 });
   assert.match((await call({ company: "가나바이오" })).text, /국내 임상시험 45건/, "한 쪽 건수를 줄여 줘도 모두 받는다");
   portal({ detail: many(501) });
@@ -142,6 +142,45 @@ test("잘못 넣은 조건은 묻지 않고 알린다", async () => {
     assert.match(text, why);
   }
   assert.equal(asked.length, 0);
+});
+
+test("띄어쓰기, 하이픈, 대소문자가 달라도 찾고 앞부분만 같은 다른 이름은 섞지 않는다", async () => {
+  const rows = [detail("1", { ORGN_DEV_BSSH_NM: "가나다 바이오(주)", PRDT_NM: "ALT-BB4", GNRL_CD_NM: "GI-101" }), detail("2", { ORGN_DEV_BSSH_NM: "가나다제약", PRDT_NM: "ALT-Q5", GNRL_CD_NM: "GI-1015" })];
+  for (const args of [{ company: "가나다바이오" }, { company: "주식회사 가나다바이오", product: "altbb4" }, { company: "가나다 바이오", product: "ALTBB4" }, { product: "alt-bb4" }, { product: "ALTBB4" }, { product: "Alt BB4" }]) {
+    portal({ detail: rows });
+    const { text } = await call(args);
+    assert.match(text, /국내 임상시험 1건/, JSON.stringify(args) + text);
+    assert.match(text, /시험 1 /);
+  }
+  portal({ detail: rows });
+  assert.match((await call({ product: "gi101" })).text, /국내 임상시험 2건/, "앞부분이 같은 코드는 원래 찾던 대로 함께 나온다");
+  portal({ detail: [detail("3", { ORGN_DEV_BSSH_NM: "ABL Bio Inc." }), detail("4", { ORGN_DEV_BSSH_NM: "ABLATE" })] });
+  assert.match((await call({ company: "abl bio" })).text, /국내 임상시험 1건/);
+  portal({ basic: [basic("5", { CLINIC_EXAM_TITLE: "GI-102 병용" })] });
+  assert.match((await call({ title: "gi102" })).text, /국내 임상시험 1건/);
+  assert.equal(plain("㈜가나 바이오"), "가나바이오");
+  assert.deepEqual(spellings("알테오젠"), ["알테오"]);
+  assert.ok(spellings("SK바이오팜").includes("바이오팜"));
+});
+
+test("덧붙여 찾은 표기가 너무 많거나 실패해도 원래 결과는 주고, 확인하지 못했다고 적는다", async () => {
+  const others = Array.from({ length: 301 }, (_, i) => detail(String(i + 10), { ORGN_DEV_BSSH_NM: "가나다제약" }));
+  portal({ detail: [detail("1", { ORGN_DEV_BSSH_NM: "가나다바이오" }), ...others] });
+  const { text, isError } = await call({ company: "가나다바이오" });
+  assert.equal(isError, false);
+  assert.match(text, /국내 임상시험 1건/);
+  assert.match(text, /확인하지 못했습니다/);
+  portal({ detail: [detail("1", { ORGN_DEV_BSSH_NM: "가나다바이오" })], answer: (u) => (u.searchParams.get("orgn_dev_bssh_nm") === "가나다" ? new Response("Forbidden", { status: 403 }) : undefined) });
+  assert.match((await call({ company: "가나다바이오" })).text, /국내 임상시험 1건[\s\S]*확인하지 못했습니다/);
+});
+
+test("0건이면 임상이 없다는 뜻이 아니라고 적고 공시를 보라고 한다", async () => {
+  portal({});
+  const { text } = await call({ product: "GI-101" });
+  assert.match(text, /국내 임상시험 0건/);
+  assert.match(text, /임상시험이 없다는 뜻이 아닙니다/);
+  assert.match(text, /opendart_search_disclosure/);
+  assert.match(text, /변경승인이 반영되지 않은/);
 });
 
 test("날짜의 여러 모양을 읽는다", () => {
