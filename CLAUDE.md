@@ -53,7 +53,7 @@
 
 ## 이 저장소를 고칠 때
 
-- Netlify 는 조회 함수를 30초에 끊습니다. 공시 원문은 `netlify/functions/fetch-filing.mts`(15분까지 도는 백그라운드 함수)가 받아 Netlify Blobs 에 두고, 조회는 그것을 읽습니다. Vercel 에서는 바로 받습니다.
+- Netlify 는 조회 함수를 30초에 끊습니다. 공시 원문은 `netlify/functions/fetch-filing.mts`(15분까지 도는 백그라운드 함수)가 받아 Netlify Blobs 에 두고, 조회는 그것을 읽습니다. Vercel 에서는 바로 받습니다. 저장소에는 꼭 `plainFetch`로 묻습니다. Next.js 의 fetch 를 그대로 쓰면 없는 것을 물을 때 멈춥니다.
 - 도구의 주소와 칸 이름은 `data/dart-spec.json`에서 가져옵니다. 이 파일은 손으로 고치지 않고 `npm run update-spec`으로 만듭니다.
 - 항목이나 공시 종류를 더할 때는 `lib/tools/`의 `PERIODIC`, `EVENTS`, `REGISTRATIONS`, `HOLDINGS` 목록에 한 줄을 더합니다. 예전 도구와 묶은 도구(`lib/tools/grouped/`)에 함께 생깁니다. `test/contract.test.ts`와 `test/grouped.test.ts`가 주소, 필수 인자, 빠진 항목을 검사합니다.
 - 금감원 값의 뜻(분기 금액이 3개월인지 누적인지, 사업연도가 언제인지, `-`가 없음인지 적지 않음인지)은 짐작하지 말고 여러 회사의 원자료로 확인한 뒤 코드에 까닭을 적습니다.

@@ -2,7 +2,7 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { saveFiling, useBlobs, type Blobs } from "@/lib/opendart/filing-store";
+import { plainFetch, saveFiling, useBlobs, type Blobs } from "@/lib/opendart/filing-store";
 import { runWithRequestApiKey } from "@/lib/opendart/client";
 import { getDocument } from "@/lib/opendart/document";
 import background, { config } from "@/netlify/functions/fetch-filing.mjs";
@@ -98,4 +98,38 @@ test("백그라운드 함수는 인증키와 접수번호가 맞을 때만 금�
   assert.equal(asked, 0);
   await call({ rcept_no: "20260810000006" }, { "x-api-key": KEY });
   assert.deepEqual([asked, kept.has("20260810000006")], [1, true]);
+});
+
+test("Next.js 가 복제해 준 응답이어도 없는 것을 물은 뒤 멈추지 않는다", async () => {
+  // Next.js 의 fetch 처럼 응답을 복제하고 한쪽만 준다. 다른 쪽을 아무도 읽지 않는다.
+  const copies: Response[] = [];
+  globalThis.fetch = (async () => {
+    const response = new Response("not found", { status: 404 });
+    copies.push(response.clone());
+    return response;
+  }) as typeof fetch;
+  const ends = (work: Promise<unknown>) => Promise.race([work.then(() => true), new Promise((r) => setTimeout(() => r(false), 300))]);
+  assert.equal(await ends((await fetch("https://blobs.example")).body!.cancel()), false, "그냥 쓰면 멈춘다");
+  const answer = await plainFetch("https://blobs.example");
+  assert.equal(answer.status, 404);
+  assert.equal(await ends(answer.body!.cancel()), true);
+  globalThis.fetch = (async () => new Response(null, { status: 204 })) as typeof fetch;
+  assert.equal((await plainFetch("https://blobs.example")).status, 204);
+});
+
+test("저장소가 답하지 않거나 백그라운드 함수를 부르지 못하면 바로 받아 짧은 공시는 연다", async () => {
+  const stuck = { ...fake, get: (() => new Promise(() => {})) as Blobs["get"] };
+  useBlobs(stuck);
+  serve(() => assert.fail("시키지 않는다"));
+  const slow = await read({ rcept_no: "20260810000007" });
+  assert.equal(slow.isError, false, slow.text);
+  assert.match(slow.text, /I\. 개요/);
+  useBlobs({ ...fake, get: (async () => { throw new Error("BlobsConsistencyError"); }) as Blobs["get"] });
+  assert.equal((await read({ rcept_no: "20260810000008" })).isError, false);
+  useBlobs(fake);
+  serve(() => {});
+  const dart = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => (String(input).includes("fetch-filing") ? new Response(null, { status: 404 }) : dart(input, init))) as typeof fetch;
+  assert.equal((await read({ rcept_no: "20260810000009" })).isError, false);
+  assert.ok(!logged.join().includes(KEY));
 });
