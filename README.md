@@ -6,7 +6,7 @@ API를 발급받아 Claude 커스텀 커넥터로 바로 연결할 수 있습니
 
 ## Features
 
-- **도구 11개로 OpenDART API 83개 조회**: 금감원이 JSON으로 제공하는 API를 모두 조회하고, 공시 원문을 목차와 낱말로 찾아 읽습니다. XBRL 원본 파일은 아직 지원하지 않습니다.
+- **도구 12개로 OpenDART API 83개와 국내 주가 조회**: 금감원이 JSON으로 제공하는 API를 모두 조회하고, 공시 원문을 목차와 낱말로 찾아 읽습니다. XBRL 원본 파일은 아직 지원하지 않습니다.
 - **회사 이름을 바로 입력**: 고유번호를 먼저 찾지 않아도 됩니다. 회사 12만여 곳을 이름, 옛 이름, 줄임말, 초성, 영문 이름, 종목코드로 찾습니다. 회사 목록은 매주 갱신합니다.
 - **최신 보고서 조회**: 연도를 비우면 그 회사가 가장 최근에 낸 보고서를 조회합니다. 3월이나 6월에 결산하는 회사도 같습니다.
 - **여러 회사와 여러 항목을 한 번에**: 회사마다 한 줄로 비교하고, 주주·배당·감사인 같은 항목을 함께 조회합니다.
@@ -36,7 +36,13 @@ Claude Code에서는 다음 명령으로 연결합니다.
 claude mcp add --transport http opendart https://your-project.vercel.app/api/mcp --header "x-api-key: YOUR_API_KEY"
 ```
 
-### 3. 고친 내용 받기
+### 3. 국내 주가 조회(선택)
+
+주가는 금감원 자료가 아니라 공공데이터포털의 [금융위원회_주식시세정보](https://www.data.go.kr/data/15094808/openapi.do)에서 가져옵니다. 활용신청으로 받은 인증키를 서버를 띄운 곳(Netlify, Vercel)의 환경변수 `DATA_GO_KR_KEY`에 넣고 다시 배포하면 됩니다. 키를 저장소에 올리거나 대화에 적지 마세요.
+
+서버 주소를 아는 사람은 이 키의 하루 조회 건수를 함께 쓰게 되므로 주소를 공개하지 않는 편이 좋습니다. 자료는 2020년 1월 2일 거래분부터 있고, 기준일의 다음 영업일 오후 1시 이후에 올라오며, 수정주가가 아닙니다.
+
+### 4. 고친 내용 받기
 
 포크해서 쓰는 경우 원본에서 고친 내용이 저절로 반영되지 않습니다. GitHub의 내 포크 화면에서 **Sync fork**를 누르면 Vercel이 새로 배포합니다. 회사 목록도 이때 함께 갱신됩니다.
 
@@ -55,6 +61,8 @@ claude mcp add --transport http opendart https://your-project.vercel.app/api/mcp
 | `opendart_get_company_info` | 기업 개황(대표자, 주소, 결산월)과 어떤 보고서를 내는 회사인지 확인 |
 | `opendart_search_company` | 이름이 분명하지 않은 회사 찾기 |
 | `opendart_xbrl_taxonomy` | XBRL 표준 계정 목록 조회 |
+| `opendart_read_document` | 공시 원문을 목차와 낱말로 찾아 읽기 |
+| `opendart_stock_price` | 국내 종목의 기준일 종가, 시가총액, 상장주식수. 아래 인증키가 따로 필요 |
 | `opendart_status` | 인증키와 서버 버전 확인 |
 
 ### 정기보고서 세부 항목

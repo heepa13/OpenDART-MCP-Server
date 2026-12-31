@@ -33,7 +33,7 @@ export default function Home() {
       <p>인증키는 요청마다 따로 쓰이고 서버에 저장되지 않습니다.</p>
 
       <h2>예전 도구 83개</h2>
-      <p>2.0에서 도구 83개를 10개로 묶었고, 공시 원문을 읽는 도구가 더 있습니다. 예전 도구를 쓰려면 주소에 tools=all을 붙입니다.</p>
+      <p>2.0에서 도구 83개를 10개로 묶었고, 공시 원문을 읽는 도구와 국내 주가를 보는 도구가 더 있습니다. 예전 도구를 쓰려면 주소에 tools=all을 붙입니다.</p>
       <pre style={code}>https://your-project.vercel.app/api/mcp?tools=all</pre>
     </main>
   );
